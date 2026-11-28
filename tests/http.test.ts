@@ -11,7 +11,7 @@ const executor = Keypair.fromRawEd25519Seed(Buffer.alloc(32, 8)).publicKey();
 const vaultId = USDC_CONTRACT;
 const policyInput = { mandate: 'Purchase market reports.', perPayment: '10', weekly: '20', lifetime: '30', validUntil: '2027-01-01T00:00:00.000Z', recipients: [owner.publicKey()] };
 
-function fixture() {
+function fixture(wakeWorker?: () => Promise<void>) {
   const now = () => Date.parse('2026-11-28T20:00:00Z');
   const policy = parsePolicy(policyInput, now());
   let snapshot = { owner: owner.publicKey(), executor, token: USDC_CONTRACT, policy, policyVersion: 1, active: true, paused: false,
@@ -37,7 +37,7 @@ function fixture() {
     async preparePayment() { return journal; },
     async inspectPayment() { return 'missing'; },
   };
-  const app = createApp({ store, stellar, appOrigin: origin, now });
+  const app = createApp({ store, stellar, appOrigin: origin, now, wakeWorker });
   const request = (path: string, body?: unknown, headers: Record<string, string> = {}) => app(new Request('http://backend' + path, {
     method: body === undefined ? 'GET' : 'POST', headers: { origin, ...(body === undefined ? {} : { 'content-type': 'application/json' }), ...headers },
     body: body === undefined ? undefined : JSON.stringify(body),
@@ -59,6 +59,26 @@ async function setup(f: ReturnType<typeof fixture>, headers: { cookie: string })
   await f.request('/api/owner/confirm', body, headers);
   await f.request('/api/owner/confirm', body, headers);
 }
+
+test('retries a payment wakeup without creating another durable request', async () => {
+  let wakes = 0;
+  const f = fixture(async () => {
+    wakes++;
+    if (wakes === 2) throw new Error('queue temporarily unavailable');
+  });
+  const wallet = await signIn(f);
+  await setup(f, wallet);
+  expect(wakes).toBe(1);
+  const { data: { apiKey } } = await (await f.request('/api/owner/agents/' + vaultId + '/credentials', {}, wallet)).json();
+  const agent = { authorization: 'Bearer ' + apiKey };
+  const payment = { recipient: owner.publicKey(), amount: '1', service: 'Data', purpose: 'Market report', idempotencyKey: 'queue-retry-1' };
+  const first = await f.request('/api/v1/payments', payment, agent);
+  expect(first.status).toBe(503);
+  const second = await f.request('/api/v1/payments', payment, agent);
+  expect(second.status).toBe(202);
+  expect((await f.store.read()).payments).toHaveLength(1);
+  expect(wakes).toBe(3);
+});
 
 test('owner wallet challenges are one-use and origin-bound', async () => {
   const f = fixture();

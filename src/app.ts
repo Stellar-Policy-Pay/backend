@@ -1,4 +1,4 @@
-import { AppError, parse, vaultAddress } from './domain.js';
+import { AppError, parse, pending, vaultAddress } from './domain.js';
 import { OwnerAuth, SESSION_MS, rateLimit, sessionCookieName } from './auth.js';
 import { OwnerOperations } from './owner.js';
 import { Payments } from './payments.js';
@@ -56,9 +56,11 @@ interface AppOptions {
   now?: () => number;
   report?: (reference: string, code: string) => void;
   owners?: OwnerOperations;
+  wakeWorker?: () => Promise<void>;
 }
 
-export function createApp({ store, stellar, appOrigin, now = Date.now, report = () => {}, owners = new OwnerOperations(store, stellar, now, report) }: AppOptions) {
+export function createApp({ store, stellar, appOrigin, now = Date.now, report = () => {},
+  owners = new OwnerOperations(store, stellar, now, report), wakeWorker }: AppOptions) {
   const auth = new OwnerAuth(store, appOrigin, now);
   const payments = new Payments(store, stellar, now);
   const secure = new URL(appOrigin).protocol === 'https:';
@@ -89,7 +91,11 @@ export function createApp({ store, stellar, appOrigin, now = Date.now, report = 
         const key = bearer(request);
         await rateLimit(store, 'agent-vault', await payments.agentScope(key), 120, now());
         if (pathname === '/api/v1/payments') {
-          if (method === 'POST') return ok(await payments.create(key, await readJson(request)), 202);
+          if (method === 'POST') {
+            const payment = await payments.create(key, await readJson(request));
+            if (pending(payment.status)) await wakeWorker?.();
+            return ok(payment, 202);
+          }
           if (method === 'GET') return ok(await payments.list(key));
         }
         const id = /^\/api\/v1\/payments\/([^/]+)$/.exec(pathname)?.[1];
@@ -120,7 +126,11 @@ export function createApp({ store, stellar, appOrigin, now = Date.now, report = 
         await rateLimit(store, method === 'GET' ? 'owner-read' : 'owner-write', owner, method === 'GET' ? 120 : 60, now());
         if (method === 'GET' && pathname === '/api/owner/agents') return ok(await owners.list(owner));
         if (method === 'POST' && pathname === '/api/owner/setup') return ok(await owners.setup(owner, await readJson(request)), 201);
-        if (method === 'POST' && pathname === '/api/owner/confirm') return ok(await owners.confirm(owner, await readJson(request)));
+        if (method === 'POST' && pathname === '/api/owner/confirm') {
+          const operation = await owners.confirm(owner, await readJson(request));
+          if (operation.status === 'pending') await wakeWorker?.();
+          return ok(operation);
+        }
         const match = /^\/api\/owner\/agents\/([^/]+)(?:\/(actions|credentials))?$/.exec(pathname);
         if (match) {
           const id = parse(vaultAddress, match[1]);

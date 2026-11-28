@@ -12,5 +12,5 @@
     "outDir": "dist",
     "sourceMap": true
   },
-  "include": ["src/**/*.ts", "tests/**/*.ts", "mcp/**/*.ts", "vitest.config.ts"]
+  "include": ["src/**/*.ts", "tests/**/*.ts", "mcp/**/*.ts", "api/**/*.ts", "vitest.config.ts"]
 }

@@ -70,17 +70,19 @@ interface RuntimeDocument { _id: string; revision: number; state: State }
 export class MongoStore implements AtomicStore {
   readonly #client: MongoClient;
   readonly #database: string;
+  readonly #collection: string;
   readonly #id = 'stellar-policy-pay:testnet:v1';
-  constructor(uri: string, database: string) {
+  constructor(uri: string, database: string, collection = 'runtime') {
     this.#database = database;
+    this.#collection = collection;
     this.#client = new MongoClient(uri, {
-      maxPoolSize: 12, serverSelectionTimeoutMS: 8000, timeoutMS: 12_000,
+      maxPoolSize: 12, serverSelectionTimeoutMS: 8000, socketTimeoutMS: 12_000,
       readConcern: { level: 'majority' }, writeConcern: { w: 'majority' },
       ignoreUndefined: true,
     });
   }
 
-  private collection() { return this.#client.db(this.#database).collection<RuntimeDocument>('runtime'); }
+  private collection() { return this.#client.db(this.#database).collection<RuntimeDocument>(this.#collection); }
 
   async connect() {
     await this.#client.connect();

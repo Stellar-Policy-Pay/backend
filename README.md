@@ -2,6 +2,14 @@
 
 Run the payment API, the GenLayer review worker, and the agent MCP server. An operator can fund several agent vaults. Each API key grants access to payments for one vault.
 
+## Hosted Testnet
+
+The [hosted workspace](https://stellar-policy-pay.vercel.app/workspace) proxies to the [Vercel API](https://stellar-policy-pay-api.vercel.app/healthz). Set your MCP client's base URL to `https://stellar-policy-pay.vercel.app`.
+
+For your own Vercel deployment, use Node.js 22 and the Other framework preset. Set the variables from `.env.example` for the production environment. Match `SPP_APP_ORIGIN` to the frontend's production URL and set the frontend's `BACKEND_URL` to the backend origin. Use a dedicated MongoDB database or collection that the deployment credential can write. Set `CRON_SECRET` to a random secret for the daily reconciliation trigger.
+
+The API saves requests to MongoDB and wakes the private Vercel Queues consumer. The consumer retries while work is pending, including during GenLayer finality. Retries use the saved Stellar transaction and request ID. The local Node server uses the same worker and polls MongoDB directly.
+
 ## Local setup
 
 Clone `contracts`, `backend`, and `frontend` into sibling directories. Use Node 22.20 or newer, MongoDB 8, Rust 1.91 or newer, and Stellar CLI 30 or newer. Run the contract build documented in `contracts/README.md`.

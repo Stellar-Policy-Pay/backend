@@ -17,7 +17,7 @@ async function main() {
   const governance = createGovernance(config.genlayer);
   let store: MongoStore;
   try {
-    store = new MongoStore(config.mongo.uri, config.mongo.database);
+    store = new MongoStore(config.mongo.uri, config.mongo.database, config.mongo.collection);
     await store.connect();
   } catch { throw new ConfigError('Could not connect to the configured MongoDB database.'); }
 

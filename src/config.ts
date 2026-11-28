@@ -28,8 +28,10 @@ export function readConfig(env: NodeJS.ProcessEnv) {
 
   const uri = variable('SPP_MONGODB_URI');
   const database = variable('SPP_MONGODB_DATABASE', 'stellar_policy_pay');
+  const collection = variable('SPP_MONGODB_COLLECTION', 'runtime');
   if (!/^mongodb(?:\+srv)?:\/\//.test(uri)) throw new ConfigError('SPP_MONGODB_URI must be a MongoDB connection URI.');
   if (!/^[a-zA-Z0-9_-]{1,63}$/.test(database)) throw new ConfigError('SPP_MONGODB_DATABASE must be a valid MongoDB name.');
+  if (!/^[a-zA-Z0-9_-]{1,63}$/.test(collection)) throw new ConfigError('SPP_MONGODB_COLLECTION must be a valid MongoDB collection name.');
 
   const executorSecret = variable('SPP_EXECUTOR_SECRET');
   const wasmHash = variable('SPP_TREASURY_WASM_HASH');
@@ -50,7 +52,7 @@ export function readConfig(env: NodeJS.ProcessEnv) {
     appOrigin: app.origin,
     host: variable('SPP_HOST', '127.0.0.1'),
     port,
-    mongo: { uri, database },
+    mongo: { uri, database, collection },
     stellar: { rpcUrl: webUrl('SPP_STELLAR_RPC_URL', PUBLIC_RPC_URL).href, publicRpcUrl: publicRpc.href, executorSecret, wasmHash },
     genlayer: { rpcUrl: webUrl('SPP_GENLAYER_RPC_URL', 'https://studio.genlayer.com/api').href, privateKey, contract },
   };
