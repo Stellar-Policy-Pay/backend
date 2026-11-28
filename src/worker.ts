@@ -1,0 +1,227 @@
+import { z } from 'zod';
+import { AppError, hash32, pending, policyKey, secret, verdictSchema, type GovernanceJournal, type Payment, type Vault } from './domain.js';
+import type { Governance } from './genlayer.js';
+import { assertLimits, assertPaymentAuthority } from './payments.js';
+import type { Settlement } from './stellar-port.js';
+import { prune, type AtomicStore, type State } from './store.js';
+
+// Fenced leases and persist-before-broadcast recovery adapted from AgentPay (MIT).
+const WORKER_LEASE_MS = 120_000;
+const POLL_MS = 8000;
+const MAX_RETRY_MS = 120_000;
+const registrationSchema = z.object({ treasury_id: z.string(), agent_id: z.string(), policy_version: z.number().int(), mandate_hash: hash32, text: z.string() });
+const decisionSchema = z.object({ request_id: hash32, policy_key: z.string(), request_hash: hash32,
+  mandate_hash: hash32, policy_version: z.number().int(), status: verdictSchema, reason: z.string() });
+
+const due = (payment: Payment, now: number) => (payment.retryAt ?? 0) <= now;
+
+function selectPayment(state: State, now: number): Payment | undefined {
+  const executing = state.payments.find(p => p.settlement);
+  const governing = state.payments.find(p => p.registration || p.evaluation);
+  if (executing && due(executing, now)) return executing;
+  if (governing && due(governing, now)) return governing;
+  if (!executing) {
+    const approved = state.payments.find(p => p.status === 'approved' && due(p, now));
+    if (approved) return approved;
+  }
+  if (!governing) return state.payments.find(p => (p.status === 'queued' || p.status === 'evaluating') && due(p, now));
+  return undefined;
+}
+
+function terminal(status: Payment['status'], reason: string): Partial<Payment> {
+  return { status, reason, exactRequest: undefined, retryAt: undefined, failures: undefined };
+}
+
+function expirePayments(state: State, now: number) {
+  const current = prune(state, now);
+  return {
+    ...current,
+    payments: current.payments.map(p => pending(p.status) && p.status !== 'executing' && p.expiresAt <= now
+      ? { ...p, ...terminal('expired', 'Payment authorization expired.'), retryAt: p.retryAt } : p),
+  };
+}
+
+function parsedRecord<T>(schema: z.ZodType<T>, raw: string): T | undefined {
+  if (!raw) return undefined;
+  try { return schema.parse(JSON.parse(raw)); }
+  catch { throw new AppError('INVALID_GOVERNANCE_RECORD', 'GenLayer returned an invalid record.'); }
+}
+
+export class PaymentWorker {
+  constructor(
+    private readonly store: AtomicStore,
+    private readonly stellar: Settlement,
+    private readonly governance: Governance,
+    private readonly now = Date.now,
+    private readonly report: (reference: string, code: string) => void = () => {},
+  ) {}
+
+  async runOnce(): Promise<boolean> {
+    const token = secret();
+    const claimed = await this.store.update(state => {
+      const now = this.now();
+      if (state.workerLease && state.workerLease.expiresAt > now) return state;
+      const next = expirePayments(state, now);
+      return { ...next, workerLease: { token, expiresAt: now + WORKER_LEASE_MS } };
+    });
+    if (claimed.workerLease?.token !== token) return false;
+    try {
+      const payment = selectPayment(claimed, this.now());
+      if (!payment) return false;
+      try { await this.advance(payment, token); }
+      catch (error) { await this.retry(payment.id, token, error); }
+      return true;
+    } finally {
+      await this.store.update(state => state.workerLease?.token === token ? { ...state, workerLease: undefined } : state);
+    }
+  }
+
+  private async advance(payment: Payment, token: string) {
+    if (payment.settlement) return this.reconcilePayment(payment, token);
+    if (payment.registration) return this.reconcileGovernance(payment, token, 'registration', payment.registration);
+    if (payment.evaluation) return this.reconcileGovernance(payment, token, 'evaluation', payment.evaluation);
+    const vault = await this.authority(payment);
+    if (payment.status === 'approved') return this.execute(payment, token);
+    return this.evaluate(payment, vault, token);
+  }
+
+  private async authority(payment: Payment): Promise<Vault> {
+    const vault = this.vaultFor(payment, (await this.store.read()).vaults);
+    const snapshot = await this.stellar.snapshot(vault.id);
+    assertPaymentAuthority(vault, snapshot, this.stellar.executor, this.now());
+    assertLimits(snapshot, payment.recipient, payment.amountUnits, []);
+    return vault;
+  }
+
+  private vaultFor(payment: Payment, vaults: Vault[]) {
+    const vault = vaults.find(v => v.id === payment.vaultId);
+    if (!vault || vault.policyVersion !== payment.policyVersion || vault.policy.mandateHash !== payment.mandateHash)
+      throw new AppError('POLICY_CHANGED', 'The mandate changed before execution.');
+    if (payment.expiresAt <= this.now()) throw new AppError('REQUEST_EXPIRED', 'Payment authorization expired.');
+    if (vault.status === 'paused' || vault.status === 'revoked')
+      throw new AppError('VAULT_INACTIVE', 'The Stellar vault is paused or revoked.');
+    return vault;
+  }
+
+  private async evaluate(payment: Payment, vault: Vault, token: string) {
+    const registered = await this.registrationMatches(payment, vault);
+    if (!registered) {
+      await this.governance.submit('register_policy', [vault.id, vault.id, vault.policyVersion, vault.policy.mandateHash, vault.policy.mandate],
+        journal => this.journalGovernance(payment.id, token, journal, 'registration'));
+      return;
+    }
+    if (!payment.exactRequest) throw new AppError('REQUEST_CONTEXT_MISSING', 'The original payment context is unavailable.');
+    await this.governance.submit('evaluate', [payment.id, policyKey(payment), payment.requestHash, payment.exactRequest],
+      journal => this.journalGovernance(payment.id, token, journal, 'evaluation'));
+  }
+
+  private async registrationMatches(payment: Payment, vault: Vault) {
+    const record = parsedRecord(registrationSchema, await this.governance.read('get_policy', policyKey(payment)));
+    if (!record) return false;
+    if (record.treasury_id !== vault.id || record.agent_id !== vault.id || record.policy_version !== payment.policyVersion ||
+        record.mandate_hash !== payment.mandateHash || record.text !== vault.policy.mandate)
+      throw new AppError('GOVERNANCE_POLICY_MISMATCH', 'The registered GenLayer mandate does not match the vault policy.');
+    return true;
+  }
+
+  private async journalGovernance(id: string, token: string, journal: GovernanceJournal, stage: 'registration' | 'evaluation') {
+    await this.patch(id, token, (current, state) => {
+      this.vaultFor(current, state.vaults);
+      if (state.payments.some(p => p.registration || p.evaluation)) throw new AppError('LEASE_LOST', 'The governance journal is busy.', 409);
+      return { ...current, [stage]: journal, status: stage === 'registration' ? 'evaluating' : 'awaiting_finality',
+        genlayerHash: stage === 'evaluation' ? journal.reference : undefined, retryAt: undefined, failures: undefined };
+    });
+  }
+
+  private async reconcileGovernance(payment: Payment, token: string, stage: 'registration' | 'evaluation', journal: GovernanceJournal) {
+    const status = await this.governance.inspect(journal.reference);
+    if (status === 'missing') await this.governance.rebroadcast(journal);
+    if (status === 'missing' || status === 'pending') return this.wait(payment.id, token);
+    if (status === 'failed') {
+      await this.patch(payment.id, token, current => ({ ...current,
+        ...terminal(current.status === 'expired' ? 'expired' : 'failed', 'The GenLayer transaction failed.'), [stage]: undefined,
+      }));
+      return;
+    }
+    if (stage === 'registration') {
+      await this.patch(payment.id, token, current => ({ ...current, registration: undefined, retryAt: undefined, failures: undefined }));
+      return;
+    }
+    let decision: z.infer<typeof decisionSchema> | undefined;
+    try { decision = parsedRecord(decisionSchema, await this.governance.read('get_decision', payment.id)); }
+    catch (error) {
+      if (!(error instanceof AppError)) throw error;
+      return this.rejectUnboundDecision(payment.id, token);
+    }
+    if (!decision) return this.wait(payment.id, token);
+    if (decision.request_id !== payment.id || decision.policy_key !== policyKey(payment) ||
+        decision.request_hash !== payment.requestHash || decision.mandate_hash !== payment.mandateHash || decision.policy_version !== payment.policyVersion)
+      return this.rejectUnboundDecision(payment.id, token);
+
+    const { status: verdict, reason } = decision;
+    await this.patch(payment.id, token, current => {
+      const expired = current.status === 'expired' || current.expiresAt <= this.now();
+      const status = expired ? 'expired' : verdict;
+      const explanation = expired ? 'Payment authorization expired.' : reason.trim().slice(0, 600);
+      return { ...current, ...terminal(status, explanation), decision: verdict, evaluation: undefined };
+    });
+  }
+
+  private async rejectUnboundDecision(id: string, token: string) {
+    await this.patch(id, token, current => ({ ...current,
+      ...terminal(current.status === 'expired' ? 'expired' : 'failed', 'The GenLayer decision does not bind this request and mandate.'), evaluation: undefined,
+    }));
+  }
+
+  private async execute(payment: Payment, token: string) {
+    const journal = await this.stellar.preparePayment(payment);
+    await this.patch(payment.id, token, (current, state) => {
+      this.vaultFor(current, state.vaults);
+      if (current.status !== 'approved' || state.payments.some(p => p.settlement))
+        throw new AppError('LEASE_LOST', 'The payout journal is busy.', 409);
+      return { ...current, status: 'executing', settlement: journal, transactionHash: journal.hash, retryAt: undefined, failures: undefined };
+    });
+    await this.stellar.send(journal);
+    await this.wait(payment.id, token);
+  }
+
+  private async reconcilePayment(payment: Payment, token: string) {
+    const journal = payment.settlement!;
+    const outcome = await this.stellar.inspectPayment(payment, journal);
+    if (outcome === 'missing') {
+      await this.stellar.send(journal);
+      return this.wait(payment.id, token);
+    }
+    const message = outcome === 'settled' ? payment.reason ?? '' : outcome === 'failed'
+      ? 'The Stellar transaction did not settle the payment.' : 'The Stellar receipt does not prove this payment.';
+    await this.patch(payment.id, token, current => ({ ...current, ...terminal(outcome, message), settlement: undefined }));
+  }
+
+  private async wait(id: string, token: string) {
+    await this.patch(id, token, current => ({ ...current, failures: undefined, retryAt: this.now() + POLL_MS }));
+  }
+
+  private async retry(id: string, token: string, error: unknown) {
+    if (error instanceof AppError && error.code === 'LEASE_LOST') return;
+    const code = error instanceof AppError ? error.code : 'UPSTREAM_UNAVAILABLE';
+    this.report(id, code);
+    await this.patch(id, token, current => {
+      const journaled = !!(current.evaluation || current.registration || current.settlement);
+      if (!journaled && error instanceof AppError && error.status < 500)
+        return { ...current, ...terminal(code === 'REQUEST_EXPIRED' || code === 'POLICY_EXPIRED' ? 'expired' : 'failed', error.message) };
+      const failures = (current.failures ?? 0) + 1;
+      const retryAt = this.now() + Math.min(MAX_RETRY_MS, POLL_MS * 2 ** Math.min(8, failures - 1));
+      return { ...current, failures, retryAt };
+    }, false);
+  }
+
+  private async patch(id: string, token: string, change: (payment: Payment, state: State) => Payment, strict = true) {
+    await this.store.update(state => {
+      if (state.workerLease?.token !== token || state.workerLease.expiresAt <= this.now()) {
+        if (strict) throw new AppError('LEASE_LOST', 'The worker lease expired.', 409);
+        return state;
+      }
+      return { ...state, payments: state.payments.map(p => p.id === id ? change(p, state) : p) };
+    });
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "stellar": {
+    "network": "stellar:testnet",
+    "usdcContract": "CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA",
+    "vaultWasmHash": "008fe4db6e979fa828b6aee17a0f50163f0b7fe51f7b79d5ed4354dc6527441b",
+    "wasmUploadTransaction": "f358e2887766e90759fc7f697cde90f4864a6582e5a4671512892a8ae13e5489",
+    "wasmUploadLedger": 5975957
+  },
+  "genlayer": {
+    "chainId": 61999,
+    "contract": "0xdaE11F3080Cd0491ED97a19538011a32983392ea",
+    "deploymentTransaction": "0x96d8a493db4d94fd0f395b914a6a0ed7d13ede3db470856a78f5abe020b386dd",
+    "status": "FINALIZED",
+    "executionResult": "FINISHED_WITH_RETURN"
+  }
+}

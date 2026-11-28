@@ -1,0 +1,47 @@
+{
+  "network": "stellar:testnet",
+  "reviewer": "0xdaE11F3080Cd0491ED97a19538011a32983392ea",
+  "wasmHash": "008fe4db6e979fa828b6aee17a0f50163f0b7fe51f7b79d5ed4354dc6527441b",
+  "owner": "GBNFGTBMRFLVPGFVT5B4DV74WWXWACE45O4HRULYZBMGSCTRQEFEATZ3",
+  "recipient": "GBEDYAIRWCFSCTQZGFXS56BJEKJRJPUP6P3BYC3PJ7WUQ2RKVJM4AOH7",
+  "vaults": [
+    "CCIBPO6ARKZHC32XJJHIHMPTKUU4YCH4PCTMIYNMSFJSDRE6EAR3KFLK",
+    "CD6WCUJGH5QONCBV4T6I3ZSCOWQFN3Y2M3H5GHRBEKHILSCA4TFELDAK"
+  ],
+  "payment": {
+    "id": "0xbfe19aa66894342ff7fb58ff61cc59d9023543b0ab5fb567b56ab277cebe408a",
+    "vaultId": "CCIBPO6ARKZHC32XJJHIHMPTKUU4YCH4PCTMIYNMSFJSDRE6EAR3KFLK",
+    "treasuryId": "CCIBPO6ARKZHC32XJJHIHMPTKUU4YCH4PCTMIYNMSFJSDRE6EAR3KFLK",
+    "agentId": "CCIBPO6ARKZHC32XJJHIHMPTKUU4YCH4PCTMIYNMSFJSDRE6EAR3KFLK",
+    "recipient": "GBEDYAIRWCFSCTQZGFXS56BJEKJRJPUP6P3BYC3PJ7WUQ2RKVJM4AOH7",
+    "amount": "0.01",
+    "amountUnits": "100000",
+    "service": "Public company data API",
+    "purpose": "Retrieve public company summaries for the authorized research project.",
+    "policyVersion": 1,
+    "status": "settled",
+    "decision": "approved",
+    "genlayerHash": "0x66d7242e2d65e2fb2d4bcee4326e772db67e9274ab93d8b45d889a4fca022554",
+    "transactionHash": "e6563360cd25e0c530eadaa5cd680a744ffd478859bac5116a8190d848ee1c8a",
+    "createdAt": "2026-11-28T22:28:12.158Z",
+    "expiresAt": "2026-11-28T23:28:12.000Z"
+  },
+  "rejectedRequest": {
+    "id": "0xf7bca83e063cb79e97ca1ec96b649fde0c34dd52fb197525133ddd3cbaf4de73",
+    "vaultId": "CCIBPO6ARKZHC32XJJHIHMPTKUU4YCH4PCTMIYNMSFJSDRE6EAR3KFLK",
+    "treasuryId": "CCIBPO6ARKZHC32XJJHIHMPTKUU4YCH4PCTMIYNMSFJSDRE6EAR3KFLK",
+    "agentId": "CCIBPO6ARKZHC32XJJHIHMPTKUU4YCH4PCTMIYNMSFJSDRE6EAR3KFLK",
+    "recipient": "GBEDYAIRWCFSCTQZGFXS56BJEKJRJPUP6P3BYC3PJ7WUQ2RKVJM4AOH7",
+    "amount": "0.01",
+    "amountUnits": "100000",
+    "service": "Arcade game credits",
+    "purpose": "Buy gaming credits for entertainment.",
+    "policyVersion": 1,
+    "status": "rejected",
+    "decision": "rejected",
+    "genlayerHash": "0x0e32b232fd792a538f927b68017fac1bb7c2e7dc1851e1d0aec96ebc88c2117f",
+    "createdAt": "2026-11-28T22:28:13.802Z",
+    "expiresAt": "2026-11-28T23:28:13.000Z"
+  },
+  "crossVaultDenied": true
+}
