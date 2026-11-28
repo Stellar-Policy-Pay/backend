@@ -6,6 +6,8 @@ Run the payment API, the GenLayer review worker, and the agent MCP server. An op
 
 The [hosted workspace](https://stellar-policy-pay.vercel.app/workspace) proxies to the [Vercel API](https://stellar-policy-pay-api.vercel.app/healthz). Set your MCP client's base URL to `https://stellar-policy-pay.vercel.app`.
 
+The [hosted verification record](docs/deployments/hosted-testnet.json) captures a wallet-signed vault setup, a 0.08 Testnet USDC deposit, a review that asked for evidence, a rejected request, and a [confirmed 0.01 USDC transfer](https://stellar.expert/explorer/testnet/tx/4656e117e325f5cf1c5bcc7669af477182f8707533ed225b8916b42eac254013). Repeating the settled request returned the original transfer hash.
+
 For your own Vercel deployment, use Node.js 22 and the Other framework preset. Set the variables from `.env.example` for the production environment. Match `SPP_APP_ORIGIN` to the frontend's production URL and set the frontend's `BACKEND_URL` to the backend origin. Use a dedicated MongoDB database or collection that the deployment credential can write. Set `CRON_SECRET` to a random secret for the daily reconciliation trigger.
 
 The API saves requests to MongoDB and wakes the private Vercel Queues consumer. The consumer retries while work is pending, including during GenLayer finality. Retries use the saved Stellar transaction and request ID. The local Node server uses the same worker and polls MongoDB directly.
@@ -29,6 +31,8 @@ The [live smoke-test record](docs/deployments/smoke-testnet.json) documents two 
 ## REST and MCP
 
 Use `POST /api/v1/payments` with the agent credential in `Authorization: Bearer <key>`. Submit `recipient`, `amount` as a decimal string, `service`, `purpose`, optional `evidence`, and `idempotencyKey`. Save the exact payload and key before sending. The response has the payment ID and its current status.
+
+Use `evidence` for specifics such as a source URL or invoice reference that support the purchase's purpose. If review returns `needs_information`, submit a new request with the additional evidence and a fresh idempotency key.
 
 Poll `GET /api/v1/payments/:id` for the decision and receipt, or fetch recent requests with `GET /api/v1/payments`. Repeat the original payload and key to recover a lost response. The owning wallet can inspect the review explanation in the dashboard.
 

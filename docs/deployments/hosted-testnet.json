@@ -1,0 +1,42 @@
+{
+  "network": "stellar:testnet",
+  "application": "https://stellar-policy-pay.vercel.app",
+  "api": "https://stellar-policy-pay-api.vercel.app",
+  "asset": {
+    "code": "USDC",
+    "issuer": "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5",
+    "contract": "CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA"
+  },
+  "vault": "CBR2JT2TBCPKKP6KSH6AGFXDDG4L2IG3AD3MHZ2FTEWQDV6D4D7SS6FQ",
+  "setupTransaction": "da478f67233cb1bb9911378d44bbd88148706cba2277ff139489548cb84e57b3",
+  "funding": {
+    "transactionHash": "0f7cd3bfac6b23c7f37aad2af103034960e4d0337ddba024e4a742e7ba9f1ae1",
+    "amount": "0.0800000",
+    "from": "GBNFGTBMRFLVPGFVT5B4DV74WWXWACE45O4HRULYZBMGSCTRQEFEATZ3",
+    "to": "CBR2JT2TBCPKKP6KSH6AGFXDDG4L2IG3AD3MHZ2FTEWQDV6D4D7SS6FQ"
+  },
+  "settledRequest": {
+    "id": "0x84f3d6020445b92c82d6407bc6622705d0d1e0e03a48fcaa33c71d08853da7a9",
+    "status": "settled",
+    "decision": "approved",
+    "genlayerTransaction": "0xad9a16b5801d29d575a1ccf6a57ae19d4db65f2aca059ca378aae38ebc4d68b6",
+    "stellarTransaction": "4656e117e325f5cf1c5bcc7669af477182f8707533ed225b8916b42eac254013",
+    "ledger": 5977074,
+    "settledAt": "2026-11-28T23:36:55Z",
+    "amount": "0.0100000",
+    "from": "CBR2JT2TBCPKKP6KSH6AGFXDDG4L2IG3AD3MHZ2FTEWQDV6D4D7SS6FQ",
+    "to": "GBEDYAIRWCFSCTQZGFXS56BJEKJRJPUP6P3BYC3PJ7WUQ2RKVJM4AOH7"
+  },
+  "rejectedRequest": {
+    "id": "0xda85f97da880a72ab9d1360ba15a4580856ab1930b89814e83c1c6a58abd9c18",
+    "status": "rejected",
+    "decision": "rejected",
+    "genlayerTransaction": "0x00a772e5f586d307c042093131b0c60234ca5941423b500c6ca1c115c61044e6"
+  },
+  "missingEvidenceRequest": {
+    "id": "0xe877c5b10f5c0f783cd9636ddf8174bf355dbd50885fdfab119dc4171ec09966",
+    "status": "needs_information",
+    "genlayerTransaction": "0xb401984559dfd8e017c6d0f7d50fa4885be4f2c0dd47589797bcf4f55bf78260"
+  },
+  "retryReturnedSameReceipt": true
+}
