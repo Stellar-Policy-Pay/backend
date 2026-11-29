@@ -1,57 +1,176 @@
-# Stellar Policy Pay backend
+# Stellar Policy Pay Backend
 
-Run the payment API, the GenLayer review worker, and the agent MCP server. An operator can fund several agent vaults. Each API key grants access to payments for one vault.
+Give agents the ability to request USDC payments from individual Soroban vaults. This repository runs the wallet and agent APIs, the GenLayer review and Stellar settlement worker, and the stdio MCP server.
 
-## Hosted Testnet
+[Developer docs](https://stellar-policy-pay.vercel.app/docs) · [Wallet workspace](https://stellar-policy-pay.vercel.app/workspace) · [API health](https://stellar-policy-pay-api.vercel.app/healthz) · [Contracts](https://github.com/Stellar-Policy-Pay/contracts) · [Frontend](https://github.com/Stellar-Policy-Pay/frontend)
 
-The [hosted workspace](https://stellar-policy-pay.vercel.app/workspace) proxies to the [Vercel API](https://stellar-policy-pay-api.vercel.app/healthz). Set your MCP client's base URL to `https://stellar-policy-pay.vercel.app`.
+- [Architecture and controls](#architecture-and-controls)
+- [REST and MCP](#rest-and-mcp)
+- [Payment statuses and retries](#payment-statuses-and-retries)
+- [Local setup](#local-setup)
+- [Verify a transfer](#verify-a-transfer)
+- [Changes since the previous commit](#changes-since-the-previous-commit)
 
-The [hosted verification record](docs/deployments/hosted-testnet.json) captures a wallet-signed vault setup, a 0.08 Testnet USDC deposit, a review that asked for evidence, a rejected request, and a [confirmed 0.01 USDC transfer](https://stellar.expert/explorer/testnet/tx/4656e117e325f5cf1c5bcc7669af477182f8707533ed225b8916b42eac254013). Repeating the settled request returned the original transfer hash.
+## Architecture and controls
 
-For your own Vercel deployment, use Node.js 22 and the Other framework preset. Set the variables from `.env.example` for the production environment. Match `SPP_APP_ORIGIN` to the frontend's production URL and set the frontend's `BACKEND_URL` to the backend origin. Use a dedicated MongoDB database or collection that the deployment credential can write. Set `CRON_SECRET` to a random secret for the daily reconciliation trigger.
+```mermaid
+flowchart LR
+    Wallet["Owner wallet"] -->|"SEP-53 sign-in and signed Soroban XDR"| Proxy["Next.js /api proxy"]
+    Agent["Agent over REST or stdio MCP"] -->|"Vault-scoped bearer key"| Proxy
+    Proxy --> API["Payment API"]
+    API -->|"Save requests, sessions and operation journals"| DB[("MongoDB")]
+    API -->|"Wake reconciliation"| Queue["Vercel Queues"]
+    Queue --> Worker["Payment worker"]
+    Worker <-->|"Read and persist work"| DB
+    Worker <-->|"Register exact mandate and await verdict"| Review["GenLayer StudioNet"]
+    API -->|"Prepare and check owner operations"| Stellar["Stellar RPC"]
+    Worker -->|"Submit signed payout and inspect transaction"| Stellar
+    Stellar --> Vault["Soroban vault and Circle USDC"]
+```
 
-The API saves requests to MongoDB and wakes the private Vercel Queues consumer. The consumer retries while work is pending, including during GenLayer finality. Retries use the saved Stellar transaction and request ID. The local Node server uses the same worker and polls MongoDB directly.
+| Component | Responsibility |
+| --- | --- |
+| Owner API | Issues a one-use SEP-53 challenge and establishes a wallet session. It prepares wallet operations and validates the signed transaction envelope before broadcasting. [Authentication](src/auth.ts) · [Owner operations](src/owner.ts) |
+| Agent API | Scopes a bearer key to one vault, checks the on-chain policy, reserves budget for outstanding requests, and persists the request before triggering review. [HTTP routes](src/app.ts) · [Admission and idempotency](src/payments.ts) |
+| Worker and MongoDB | Stores payment state and signed transactions before broadcast. A worker lease fences concurrent attempts. The hosted queue retries pending work, and a daily cron can wake reconciliation. The local Node server polls the same store directly. [Worker](src/worker.ts) · [Store](src/store.ts) · [Vercel configuration](vercel.json) |
+| GenLayer reviewer | Evaluates the service, purpose, and evidence against the owner’s exact mandate. The worker checks the finalized verdict binds the request hash, mandate hash, and policy version. [StudioNet adapter](src/genlayer.ts) · [Contract source](https://github.com/Stellar-Policy-Pay/contracts/blob/main/genlayer/AgentMandate.py) |
+| Stellar settlement | The executor signs the approved payout. The vault checks its current version, recipient, expiry, caps, and replay marker. The backend verifies both the vault event and a matching USDC transfer before reporting `settled`. [Stellar adapter](src/stellar.ts) · [Vault source](https://github.com/Stellar-Policy-Pay/contracts/blob/main/stellar-vault/src/lib.rs) |
 
-## Local setup
-
-Clone `contracts`, `backend`, and `frontend` into sibling directories. Use Node 22.20 or newer, MongoDB 8, Rust 1.91 or newer, and Stellar CLI 30 or newer. Run the contract build documented in `contracts/README.md`.
-
-1. Create a dedicated Stellar Testnet executor funded with XLM. Upload `../contracts/target/wasm32v1-none/release/stellar_vault.wasm` with `stellar contract upload --network testnet --wasm <path> --source-account <testnet-executor>`. Save its WASM hash.
-2. Copy `.env.example` to `.env`. Set `SPP_EXECUTOR_SECRET`, `SPP_TREASURY_WASM_HASH`, and `SPP_MONGODB_URI`. Generate and fund a dedicated GenLayer StudioNet operator and set `SPP_GENLAYER_PRIVATE_KEY`.
-3. Run `npm ci`, then `node --env-file=.env scripts/deploy-governance.mjs`. Set `SPP_GENLAYER_CONTRACT` to the contract from the finalized deployment. Resume a deployment lookup with `--resume <transaction-hash>`.
-4. Run `npm run build` and `npm start`. In `frontend`, run `npm ci` and `npm run dev` and open `http://localhost:3000`. Keep `BACKEND_URL` and `SPP_APP_ORIGIN` aligned with the example files.
-5. Connect a Stellar Testnet wallet with XLM and a Circle Testnet USDC trustline. Create and fund a vault. Use eligible Testnet recipients with the correct trustline. On the vault page, issue an agent credential and save it privately.
-
-The app uses [Circle Testnet USDC](https://developers.circle.com/stablecoins/usdc-contract-addresses) and [GenLayer StudioNet](https://docs.genlayer.com/developers/networks). The executor is trusted to act on finalized GenLayer decisions. The Soroban contract independently enforces its configured spending authority. GenLayer receives the mandate and request text. Use synthetic or redacted context for reviews.
-
-The [Testnet deployment record](docs/deployments/testnet.json) contains the independently confirmed Stellar WASM upload and StudioNet reviewer deployment.
-
-The [live smoke-test record](docs/deployments/smoke-testnet.json) documents two funded vaults, an approved 0.01 USDC payment, and an out-of-policy request that was rejected. The run used the API handler, MCP client, live chain adapters, and process-local storage. A repeat of the approved request returned the original settlement, and the backup agent could not read it.
+The executor is the trust boundary for acting on GenLayer's verdict. The vault authorizes its configured executor and checks the on-chain policy independently. An agent key can submit requests and read that vault's payment history. The owner authorizes deposits, changes to spending authority, and withdrawals with the wallet. Mandate and purchase context are shared with StudioNet, so send only the information needed to evaluate a request. [Contract authorization](https://github.com/Stellar-Policy-Pay/contracts#architecture-and-authorization)
 
 ## REST and MCP
 
-Use `POST /api/v1/payments` with the agent credential in `Authorization: Bearer <key>`. Submit `recipient`, `amount` as a decimal string, `service`, `purpose`, optional `evidence`, and `idempotencyKey`. Save the exact payload and key before sending. The response has the payment ID and its current status.
+Create a vault in the workspace using a Stellar Testnet wallet. Fund it with Circle Testnet USDC, allowlist the intended recipient, and use **Issue or rotate key** to obtain the vault's `spp_` credential. Rotation invalidates the old key. Set `SPP_AGENT_API_KEY` in your agent's environment and `SPP_RECIPIENT` to an allowlisted address. A Stellar G-account recipient needs the Circle Testnet USDC trustline. [Wallet walkthrough](https://stellar-policy-pay.vercel.app/docs#quickstart)
 
-Use `evidence` for specifics such as a source URL or invoice reference that support the purchase's purpose. If review returns `needs_information`, submit a new request with the additional evidence and a fresh idempotency key.
+### Submit and track a payment
 
-Poll `GET /api/v1/payments/:id` for the decision and receipt, or fetch recent requests with `GET /api/v1/payments`. Repeat the original payload and key to recover a lost response. The owning wallet can inspect the review explanation in the dashboard.
+Use Bash, `curl`, and `jq`. Choose a service, purpose, and evidence that match your vault's actual policy. Use one stable idempotency key per intended payment and save the JSON payload before submitting.
 
-Configure your MCP host to run `node /path/to/backend/dist/mcp/server.js` with these environment variables. Use a separate configuration and key for each agent.
+```sh
+SPP_BASE_URL=https://stellar-policy-pay.vercel.app
 
-| Variable | Value |
+jq -n --arg recipient "$SPP_RECIPIENT" '{
+  recipient: $recipient,
+  amount: "0.01",
+  service: "Public filings data API",
+  purpose: "Retrieve public company facts for the research project",
+  evidence: "Public data source: https://www.sec.gov/search-filings/edgar-application-programming-interfaces",
+  idempotencyKey: "company-facts-order-001"
+}' > payment.json
+
+curl --fail-with-body -sS "$SPP_BASE_URL/api/v1/payments" \
+  -H "Authorization: Bearer $SPP_AGENT_API_KEY" \
+  -H "Content-Type: application/json" \
+  --data-binary @payment.json
+```
+
+Copy `data.id` from the HTTP `202` response into `SPP_PAYMENT_ID` and poll with a delay between reads. Treat `status` as the source of truth for completion. `decision`, `genlayerHash`, and `transactionHash` appear as the worker records them.
+
+```sh
+curl --fail-with-body -sS "$SPP_BASE_URL/api/v1/payments/$SPP_PAYMENT_ID" \
+  -H "Authorization: Bearer $SPP_AGENT_API_KEY"
+```
+
+| Method and route | Result |
 | --- | --- |
-| `AGENTPAY_BASE_URL` | `http://localhost:3000` for the local frontend proxy |
-| `AGENTPAY_API_KEY` | The opaque `spp_` credential for that vault |
+| `POST /api/v1/payments` | `202` with the request ID and current state. Use a positive decimal string for `amount`, with up to seven fractional digits. |
+| `GET /api/v1/payments/:id` | `200` with the request, verdict, and available transaction references. IDs use lowercase `0x`-prefixed 32-byte hex. |
+| `GET /api/v1/payments` | `200` with retained requests for this vault, newest first. |
+| `GET /api/config` | Public Stellar network, token contract, issuer, and executor address. |
 
-The MCP server exposes `agentpay_request_payment`, `agentpay_payment_status`, and `agentpay_payment_history` over stdio.
+Success responses use `{ "success": true, "data": ... }`. Errors use `{ "success": false, "error": { "code": "...", "message": "..." } }`. The owning wallet can read the reasoning in the workspace. [Request schema and error paths](src/payments.ts) · [Payment response fields](src/domain.ts)
 
-## Verify a run
+### Connect an MCP client
 
-Create two agent vaults and issue a key for each. Configure the first for research purchases. Submit an in-scope request and check that it reaches `settled` with a GenLayer transaction reference and a Stellar transaction hash. Retry the same request and verify it returns the original ID. Try an out-of-scope purchase for the same amount and recipient, then check the second agent cannot read either request from the first vault.
+In a clone of this repository, run `npm ci` and `npm run build`. Configure the MCP host to launch the built stdio server. Replace the example path and supply the vault key through your host's private environment configuration.
 
-For a settled request, the Stellar transaction must contain the vault payout event and one matching transfer from that vault emitted by the Circle USDC asset contract. The receipt and decision details are accessible from the owning wallet's dashboard.
+```json
+{
+  "mcpServers": {
+    "stellar-policy-pay": {
+      "command": "node",
+      "args": ["/absolute/path/to/backend/dist/mcp/server.js"],
+      "env": {
+        "AGENTPAY_BASE_URL": "https://stellar-policy-pay.vercel.app",
+        "AGENTPAY_API_KEY": "<vault key>"
+      }
+    }
+  }
+}
+```
 
-To run the two-vault smoke test, set `SPP_OWNER_SECRET` to a dedicated Testnet key with at least 0.20 Testnet USDC and XLM, and `SPP_DEMO_RECIPIENT` to a Testnet G address with the USDC trustline. Run `node --env-file=.env scripts/smoke-testnet.mjs` after the build. This runs the existing API handler and MCP client with process-local state and the live chain adapters.
+| MCP tool | Inputs and behavior |
+| --- | --- |
+| `agentpay_request_payment` | Accepts the REST submission fields and returns the request ID |
+| `agentpay_payment_status` | Accepts `{ "id": "0x..." }` and reads that request |
+| `agentpay_payment_history` | Accepts `{ "limit": 20 }` for the latest requests, with a maximum of 100 results |
+
+Each MCP configuration uses a key for its own vault. The MCP process uses the same REST interface and amount and idempotency rules. [MCP tool definitions](mcp/tools.ts)
+
+## Payment statuses and retries
+
+```mermaid
+flowchart LR
+    Q["queued"] --> E["evaluating"]
+    E --> F["awaiting_finality"]
+    F --> R["rejected"]
+    F --> N["needs_information"]
+    F --> A["approved"]
+    A --> X["executing"]
+    X --> S["settled"]
+    X --> V["verification_failed"]
+```
+
+| API signal | What to do |
+| --- | --- |
+| `queued`, `evaluating`, `awaiting_finality`, or `approved` | Keep polling the existing ID. A GenLayer approval precedes Stellar settlement. |
+| `executing` | Continue checking the same request. A recorded transaction hash can exist while confirmation is pending. |
+| `settled` | Reconcile the original request with its verified Stellar transaction. |
+| `needs_information` | Ask for the missing support, then submit the revised request with a fresh key. |
+| `rejected` or `expired` | Review the mandate, expiry, and verdict before submitting a new purchase request. |
+| `failed` or `verification_failed` | Inspect the returned transaction hash, if present, and resolve the receipt before submitting again. |
+| HTTP `409` with `IDEMPOTENCY_CONFLICT` | Retrieve the original request or retry its saved payload. Use a different key for a different purchase. |
+| Response lost or HTTP `503` | Retry the exact saved payload with the same key to recover the request ID. On HTTP `429`, honor `Retry-After`. |
+
+The API gives a request up to one hour, bounded by the policy expiry. Identical retries use the same request ID and retained result. The Soroban vault records paid request IDs to prevent a second payout. [Status definitions](src/domain.ts) · [Contract replay check](https://github.com/Stellar-Policy-Pay/contracts/blob/main/stellar-vault/src/lib.rs)
+
+## Local setup
+
+Use Node.js 22.20 or newer, MongoDB 8, Rust 1.91 or newer, and Stellar CLI 30 or newer. Clone `contracts`, `backend`, and `frontend` into sibling directories. Build the vault and upload the WASM with a Stellar Testnet identity funded with XLM. [Vault build and upload](https://github.com/Stellar-Policy-Pay/contracts#build-and-test)
+
+From this repository, copy `.env.example` to `.env` and fill in the server configuration. Use a dedicated StudioNet operator funded for GenLayer transactions.
+
+| Variable | Purpose |
+| --- | --- |
+| `SPP_EXECUTOR_SECRET` | Dedicated Stellar Testnet signer for authorized agent payouts |
+| `SPP_TREASURY_WASM_HASH` | Hash printed by the Stellar WASM upload |
+| `SPP_MONGODB_URI` | MongoDB connection string |
+| `SPP_MONGODB_DATABASE`, `SPP_MONGODB_COLLECTION` | Writable database and collection for this deployment |
+| `SPP_APP_ORIGIN` | Browser origin for wallet authentication, defaulting to `http://localhost:3000` |
+| `SPP_GENLAYER_PRIVATE_KEY` | The StudioNet operator's private key |
+| `SPP_GENLAYER_CONTRACT` | Reviewer address returned by the deployment command |
+
+```sh
+cp .env.example .env
+npm ci
+# Fill .env with the executor, WASM hash, MongoDB URI, and StudioNet operator key.
+node --env-file=.env scripts/deploy-governance.mjs
+# Set SPP_GENLAYER_CONTRACT to the address printed after finalization.
+npm run build
+npm start
+```
+
+Resume an interrupted reviewer deployment lookup with `node --env-file=.env scripts/deploy-governance.mjs --resume <transaction-hash>`. Keep the signers and MongoDB URI in server configuration. Start the frontend with `BACKEND_URL=http://127.0.0.1:4000` and keep its origin aligned with `SPP_APP_ORIGIN`. [Frontend setup](https://github.com/Stellar-Policy-Pay/frontend#run-locally) · [Example environment](.env.example)
+
+### Deploy to Vercel
+
+Use Node.js 22 and the Other framework preset for the API project. Set the backend variables for the production environment and use a MongoDB collection writable by its service account. Set a random `CRON_SECRET` for the daily recovery trigger. Set frontend `BACKEND_URL` to the API origin and backend `SPP_APP_ORIGIN` to the public frontend origin. Check `/healthz` on the API and `/api/config` through the frontend. [Hosted runtime](src/hosted.ts) · [Queue and cron configuration](vercel.json)
+
+## Verify a transfer
+
+The hosted run funded a vault with **0.08 Circle Testnet USDC**, settled **0.01 USDC** after GenLayer approval, and returned the same receipt on retry. It also recorded a rejection and a request for additional evidence. Horizon shows the successful transfer from the vault to the allowlisted recipient in ledger **5977074**. [Stellar transaction](https://stellar.expert/explorer/testnet/tx/4656e117e325f5cf1c5bcc7669af477182f8707533ed225b8916b42eac254013) · [Horizon operation](https://horizon-testnet.stellar.org/transactions/4656e117e325f5cf1c5bcc7669af477182f8707533ed225b8916b42eac254013/operations) · [Hosted record](docs/deployments/hosted-testnet.json) · [Contract deployments](docs/deployments/testnet.json)
+
+For a separate two-vault integration run, set `SPP_OWNER_SECRET` to a dedicated Testnet owner with at least 0.20 Testnet USDC and test XLM, and `SPP_DEMO_RECIPIENT` to an eligible Testnet G account with the trustline. Run `node --env-file=.env scripts/smoke-testnet.mjs` after building. This uses the real chain adapters with process-local request storage. [Two-vault smoke record](docs/deployments/smoke-testnet.json)
 
 ```sh
 npm run typecheck
@@ -59,4 +178,10 @@ npm run test:coverage
 npm run build
 ```
 
-The payment worker and MCP client adapt code from AgentPay under the [MIT license](LICENSE).
+## Changes since the previous commit
+
+- **Documentation update.** Added the component and payment-state diagrams, runnable REST and MCP integration, local and hosted setup, and a receipt verification guide. [Diff since `bfe789e`](https://github.com/Stellar-Policy-Pay/backend/compare/bfe789e...main)
+- **Previous backend commit.** Published the hosted settlement, rejection, and evidence-request records. [`bfe789e`](https://github.com/Stellar-Policy-Pay/backend/commit/bfe789e)
+- **Hosted API release.** Moved hosted reconciliation to Vercel Queues with MongoDB state, retry handling, and a daily recovery trigger. [`e7c4fed`](https://github.com/Stellar-Policy-Pay/backend/commit/e7c4fed)
+
+The payment worker and MCP client adapt code from AgentPay. [MIT license and attribution](LICENSE)
