@@ -1,10 +1,11 @@
 # Stellar Policy Pay Backend
 
-Give agents the ability to request USDC payments from individual Soroban vaults. This repository runs the wallet and agent APIs, the GenLayer review and Stellar settlement worker, and the stdio MCP server.
+Agents can already buy API access with stablecoins on Stellar. This backend lets you put a spending policy between an agent’s request and the Stellar signature that can move USDC. It runs the owner and agent APIs, the GenLayer review and Stellar settlement worker, and the stdio MCP server. The hosted API settles Circle USDC on Stellar Testnet. [Stellar x402 announcement](https://stellar.org/blog/foundation-news/x402-on-stellar) · [Why agent spending needs a policy](https://stellar-policy-pay.vercel.app/docs#why-policy)
 
 [Developer docs](https://stellar-policy-pay.vercel.app/docs) · [Wallet workspace](https://stellar-policy-pay.vercel.app/workspace) · [API health](https://stellar-policy-pay-api.vercel.app/healthz) · [Contracts](https://github.com/Stellar-Policy-Pay/contracts) · [Frontend](https://github.com/Stellar-Policy-Pay/frontend)
 
 - [Architecture and controls](#architecture-and-controls)
+- [Credential scope and incident response](#credential-scope-and-incident-response)
 - [REST and MCP](#rest-and-mcp)
 - [Payment statuses and retries](#payment-statuses-and-retries)
 - [Local setup](#local-setup)
@@ -37,6 +38,19 @@ flowchart LR
 | Stellar settlement | The executor signs the approved payout. The vault checks its current version, recipient, expiry, caps, and replay marker. The backend verifies both the vault event and a matching USDC transfer before reporting `settled`. [Stellar adapter](src/stellar.ts) · [Vault source](https://github.com/Stellar-Policy-Pay/contracts/blob/main/stellar-vault/src/lib.rs) |
 
 The executor is the trust boundary for acting on GenLayer's verdict. The vault authorizes its configured executor and checks the on-chain policy independently. An agent key can submit requests and read that vault's payment history. The owner authorizes deposits, changes to spending authority, and withdrawals with the wallet. Mandate and purchase context are shared with StudioNet, so send only the information needed to evaluate a request. [Contract authorization](https://github.com/Stellar-Policy-Pay/contracts#architecture-and-authorization)
+
+## Credential scope and incident response
+
+| Authority | What it can do |
+| --- | --- |
+| Owner wallet | Sign vault creation, funding, withdrawal to the owner, changes to spending policy, and executor rotation. |
+| Agent bearer key | Submit requests and read retained payment records for one vault. New requests go through rate limits, policy and budget admission checks, and review before the worker signs a payout. |
+| Stellar executor key | Authorize payouts for every vault configured to trust that signer. Soroban enforces the on-chain spending policy. GenLayer verdict verification happens in the worker, so the executor key must stay in the server’s secret store. |
+| StudioNet operator key | Register mandates and submit evaluations to the GenLayer reviewer. Store it separately from the Stellar executor key. |
+
+**Exposed agent key.** In the workspace, issue a replacement for the affected vault. That immediately invalidates the old credential for API calls. Accepted requests survive key rotation. If you suspect an unauthorized request was accepted, sign a pause or revocation, verify that it took effect on Stellar, and reconcile any attached transaction hashes before taking further payment actions.
+
+**Exposed executor key.** Pause or revoke every vault that trusts the signer, then confirm each change on Stellar. Check ledger transfers directly because a payout authorized by the executor can occur outside the API and be absent from its history. The owner can withdraw remaining USDC while the vault is stopped. Rotate the vaults to the replacement executor, update `SPP_EXECUTOR_SECRET`, and reconcile the current policy and spend on Stellar before resuming with a signed policy update. [Owner operations](src/owner.ts) · [Executor trust boundary](https://github.com/Stellar-Policy-Pay/contracts#what-soroban-enforces)
 
 ## REST and MCP
 
@@ -160,6 +174,15 @@ npm run build
 npm start
 ```
 
+Check the direct local API before configuring the frontend or MCP server. `/healthz` checks process readiness. `/api/config` confirms which network, asset contract, and executor the backend is using.
+
+```sh
+SPP_BASE_URL=http://127.0.0.1:4000
+curl -fsS "$SPP_BASE_URL/healthz" | jq -e '.success and .data.status == "ready"'
+curl -fsS "$SPP_BASE_URL/api/config" |
+  jq -e '.data | select(.network == "stellar:testnet") | {network, usdcContract, executor}'
+```
+
 Resume an interrupted reviewer deployment lookup with `node --env-file=.env scripts/deploy-governance.mjs --resume <transaction-hash>`. Keep the signers and MongoDB URI in server configuration. Start the frontend with `BACKEND_URL=http://127.0.0.1:4000` and keep its origin aligned with `SPP_APP_ORIGIN`. [Frontend setup](https://github.com/Stellar-Policy-Pay/frontend#run-locally) · [Example environment](.env.example)
 
 ### Deploy to Vercel
@@ -169,6 +192,8 @@ Use Node.js 22 and the Other framework preset for the API project. Set the backe
 ## Verify a transfer
 
 The hosted run funded a vault with **0.08 Circle Testnet USDC**, settled **0.01 USDC** after GenLayer approval, and returned the same receipt on retry. It also recorded a rejection and a request for additional evidence. Horizon shows the successful transfer from the vault to the allowlisted recipient in ledger **5977074**. [Stellar transaction](https://stellar.expert/explorer/testnet/tx/4656e117e325f5cf1c5bcc7669af477182f8707533ed225b8916b42eac254013) · [Horizon operation](https://horizon-testnet.stellar.org/transactions/4656e117e325f5cf1c5bcc7669af477182f8707533ed225b8916b42eac254013/operations) · [Hosted record](docs/deployments/hosted-testnet.json) · [Contract deployments](docs/deployments/testnet.json)
+
+For a receipt investigation, start with the API payment ID. Compare its Stellar hash with the successful vault event and the exact Circle USDC transfer. Then follow the GenLayer reference and check the finalized verdict against that request and its mandate. A successful Stellar operation establishes settlement. Review evidence comes from the separately verified StudioNet result. [Receipt verification](src/stellar-xdr.ts) · [Verdict binding](src/worker.ts)
 
 For a separate two-vault integration run, set `SPP_OWNER_SECRET` to a dedicated Testnet owner with at least 0.20 Testnet USDC and test XLM, and `SPP_DEMO_RECIPIENT` to an eligible Testnet G account with the trustline. Run `node --env-file=.env scripts/smoke-testnet.mjs` after building. This uses the real chain adapters with process-local request storage. [Two-vault smoke record](docs/deployments/smoke-testnet.json)
 
