@@ -1,0 +1,98 @@
+{
+  "schemaVersion": 1,
+  "verifiedAt": "2026-12-14T20:34:33Z",
+  "environment": "production",
+  "vercel": {
+    "scope": "gen-daves-projects",
+    "frontend": {
+      "url": "https://stellar-policy-pay.vercel.app",
+      "deploymentId": "dpl_EbAejf4A1kL473VctwceLe5M9jo7",
+      "commit": "549cff8"
+    },
+    "api": {
+      "url": "https://stellar-policy-pay-api.vercel.app",
+      "healthUrl": "https://stellar-policy-pay-api.vercel.app/healthz",
+      "deploymentId": "dpl_45LbzeYYWDSYyQSaGHxVW2bfwr6Z",
+      "commit": "2fdcead"
+    }
+  },
+  "github": {
+    "organization": "https://github.com/Stellar-Policy-Pay",
+    "repositories": {
+      ".github": "https://github.com/Stellar-Policy-Pay/.github",
+      "contracts": "https://github.com/Stellar-Policy-Pay/contracts",
+      "backend": "https://github.com/Stellar-Policy-Pay/backend",
+      "frontend": "https://github.com/Stellar-Policy-Pay/frontend"
+    },
+    "latestSuccessfulWorkflows": {
+      "contracts": { "runId": 49318188880, "commit": "35d8c66", "conclusion": "success" },
+      "backend": { "runId": 49314637865, "commit": "2fdcead", "conclusion": "success" },
+      "frontend": { "runId": 49381376655, "commit": "549cff8", "conclusion": "success" }
+    }
+  },
+  "contracts": {
+    "network": "stellar:testnet",
+    "genlayerReviewer": "0x51c27A76F6b2bD6D8311F18fba3D12907D8f61B2",
+    "legacyVaultWasm": "008fe4db6e979fa828b6aee17a0f50163f0b7fe51f7b79d5ed4354dc6527441b",
+    "v2VaultWasm": "fb5e5dcc1fe797fbb646e75ea097e5061248196891c0f45b2b784b9611259724",
+    "referenceVaults": [
+      "CARL2WFTG75ATWW77JBLOKTELRSIQPQUZDEXGJ2QXEQGFCM43L3CUTFC",
+      "CAXZWZLTFQDKRMTZ3DPUTHD5JWXX6KW6MNOMJP3W6NLDJN6WJW7PE64P"
+    ],
+    "productionVerificationVault": "CCKWR7M5GZS7P2AGEO5I5CAQCFOY5RCRTPYNFI7AILU5SRKNTD3IFFAK"
+  },
+  "environmentVariables": {
+    "api": {
+      "public": [
+        "SPP_APP_ORIGIN",
+        "SPP_PUBLIC_STELLAR_RPC_URL",
+        "SPP_STELLAR_RPC_URL",
+        "SPP_TREASURY_WASM_HASH",
+        "SPP_VAULT_V2_WASM_HASH",
+        "SPP_X402_MERCHANT_RECIPIENT",
+        "SPP_GENLAYER_RPC_URL",
+        "SPP_GENLAYER_CONTRACT",
+        "SPP_MONGODB_DATABASE"
+      ],
+      "sensitive": [
+        "SPP_FRONTEND_PROXY_TOKEN",
+        "SPP_MONGODB_URI",
+        "SPP_EXECUTOR_SECRET",
+        "SPP_STELLAR_SPONSOR_SECRET",
+        "SPP_CCTP_STELLAR_RELAYER_SECRET",
+        "SPP_GENLAYER_PRIVATE_KEY",
+        "CRON_SECRET"
+      ],
+      "collections": {
+        "production": "stellar_policy_pay_v2",
+        "preview": "stellar_policy_pay_preview_v2"
+      }
+    },
+    "frontend": {
+      "public": [],
+      "sensitive": ["BACKEND_URL", "BACKEND_PROXY_TOKEN"],
+      "note": "Only NEXT_PUBLIC_SPP_CCTP_PAYMASTERS is eligible for the client bundle; no server secret is prefixed NEXT_PUBLIC_."
+    }
+  },
+  "verification": {
+    "health": "ready",
+    "config": "executor, WASM hashes, GenLayer contract, and Full Orbit capabilities match deployment",
+    "cors": "preflight 204 with the production frontend origin",
+    "auth": "invalid API key 401, unauthenticated owner 401, SEP-53 challenge/session 200",
+    "database": "owner session and vault persistence verified against the production collection",
+    "writePath": "production vault prepared, signed, deployed, and indexed",
+    "frontend": {
+      "unitTests": 54,
+      "playwrightTests": 16,
+      "localResult": "16 passed",
+      "liveResult": "all flows passed; DNS/asset latency from the agent network required retries"
+    },
+    "backend": { "tests": 192, "skipped": 1, "lineCoverage": 92.11 },
+    "contracts": { "rustTests": 25, "genlayerTests": 14, "clippy": "pass", "fmt": "pass" }
+  },
+  "manualLimitations": [
+    "Telegram bot token, username, and webhook secret are not configured.",
+    "Live CCTP deposit and withdrawal routes were not exercised end to end; verified CCTP directions remain empty.",
+    "The Circle USDC faucet was not used; Testnet USDC was obtained through a DEX swap."
+  ]
+}

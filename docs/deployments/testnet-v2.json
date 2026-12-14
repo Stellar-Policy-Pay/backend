@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "network": "stellar:testnet",
-  "verifiedAt": "2026-12-14T13:43:00Z",
+  "verifiedAt": "2026-12-14T20:34:33Z",
   "explorer": {
     "stellar": "https://stellar.expert/explorer/testnet",
     "genlayer": "https://genlayer-explorer.vercel.app"
@@ -54,6 +54,17 @@
       "fundedAmount": "0.1000000"
     }
   ],
+  "productionVerificationVault": {
+    "name": "Production Vercel verification vault",
+    "contract": "CCKWR7M5GZS7P2AGEO5I5CAQCFOY5RCRTPYNFI7AILU5SRKNTD3IFFAK",
+    "owner": "GCLZLIMRLYDM56Q7KGQYA2ZVXNMH22PKUADAXCGIB4KKFBTCHW44UV6Y",
+    "createdBy": "production /api/owner/setup",
+    "setupTransaction": "68ecd386277ada4dc1b21c792a04edb595de4b7498792cd64556bb67e2500f11",
+    "setupLedger": 6248775,
+    "policyVersion": 1,
+    "status": "active",
+    "verifiedAt": "2026-12-14T16:58:48Z"
+  },
   "verifiedPayment": {
     "requestId": "0xf7fb78e359774fa5be98e99c79d9ac0ef079d76cf1f8e4db22b043cd100e3f69",
     "vault": "CARL2WFTG75ATWW77JBLOKTELRSIQPQUZDEXGJ2QXEQGFCM43L3CUTFC",
