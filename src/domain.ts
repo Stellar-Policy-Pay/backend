@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { Networks, StrKey } from '@stellar/stellar-sdk';
 import { z } from 'zod';
+import type { X402Checkout } from './x402.js';
 
 export const NETWORK = 'stellar:testnet';
 export const NETWORK_PASSPHRASE = Networks.TESTNET;
@@ -8,7 +9,7 @@ export const USDC_CONTRACT = 'CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHM
 export const USDC_ISSUER = 'GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5';
 export const MAX_UNITS = 9_223_372_036_854_775_807n;
 const UNITS_PER_USDC = 10_000_000n;
-const PENDING_STATUS: ReadonlySet<string> = new Set(['queued', 'evaluating', 'awaiting_finality', 'approved', 'executing']);
+const PENDING_STATUS: ReadonlySet<string> = new Set(['queued', 'evaluating', 'awaiting_finality', 'approved', 'executing', 'awaiting_settlement']);
 
 export class AppError extends Error {
   constructor(readonly code: string, message: string, readonly status = 400) {
@@ -52,9 +53,18 @@ export function displayAmount(units: string): string {
   return fraction ? `${whole}.${fraction}` : whole.toString();
 }
 
+const mandateSchema = z.string()
+  .transform(value => value.replace(/^[\p{White_Space}\u001c-\u001f]+|[\p{White_Space}\u001c-\u001f]+$/gu, ''))
+  .refine(wellFormedText, 'Use valid Unicode text.')
+  .refine(value => {
+    const length = Array.from(value).length;
+    return length >= 8 && length <= 4000;
+  }, 'Use 8 to 4,000 characters for the spending mandate.');
+
 export const policyShape = {
-  mandate: z.string().trim().min(8).max(4000).refine(wellFormedText, 'Use valid Unicode text.'),
+  mandate: mandateSchema,
   perPayment: amountSchema,
+  daily: amountSchema.optional(),
   weekly: amountSchema,
   lifetime: amountSchema,
   validUntil: z.iso.datetime({ offset: true }),
@@ -64,6 +74,7 @@ export const policyShape = {
 export interface OnChainPolicy {
   mandateHash: string;
   perPaymentUnits: string;
+  dailyUnits?: string;
   weeklyUnits: string;
   lifetimeUnits: string;
   validUntil: number;
@@ -78,18 +89,22 @@ export function parsePolicy(raw: unknown, now: number): Policy {
   const fields = parse(z.object(policyShape), raw);
   const validUntil = Math.floor(Date.parse(fields.validUntil) / 1000);
   const perPaymentUnits = amountUnits(fields.perPayment);
+  const dailyUnits = fields.daily === undefined ? undefined : amountUnits(fields.daily);
   const weeklyUnits = amountUnits(fields.weekly);
   const lifetimeUnits = amountUnits(fields.lifetime);
   if (BigInt(perPaymentUnits) > BigInt(weeklyUnits) || BigInt(weeklyUnits) > BigInt(lifetimeUnits))
     throw new AppError('INVALID_BUDGET', 'The per-payment limit must be at most the weekly budget, and the weekly budget at most the lifetime budget.');
+  if (dailyUnits && (BigInt(perPaymentUnits) > BigInt(dailyUnits) || BigInt(dailyUnits) > BigInt(weeklyUnits)))
+    throw new AppError('INVALID_BUDGET', 'The daily budget must be between the per-payment limit and the weekly budget.');
   if (validUntil * 1000 <= now)
     throw new AppError('INVALID_EXPIRY', 'The mandate expiry must be in the future.');
-  return { mandate: fields.mandate, mandateHash: hashText(fields.mandate), perPaymentUnits, weeklyUnits, lifetimeUnits, validUntil, recipients: fields.recipients };
+  return { mandate: fields.mandate, mandateHash: hashText(fields.mandate), perPaymentUnits, weeklyUnits, lifetimeUnits,
+    ...(dailyUnits ? { dailyUnits } : {}), validUntil, recipients: fields.recipients };
 }
 
 export function samePolicy(local: OnChainPolicy, remote: OnChainPolicy): boolean {
   return local.mandateHash === remote.mandateHash && local.perPaymentUnits === remote.perPaymentUnits &&
-    local.weeklyUnits === remote.weeklyUnits && local.lifetimeUnits === remote.lifetimeUnits &&
+    local.dailyUnits === remote.dailyUnits && local.weeklyUnits === remote.weeklyUnits && local.lifetimeUnits === remote.lifetimeUnits &&
     local.validUntil === remote.validUntil && local.recipients.length === remote.recipients.length &&
     local.recipients.every((recipient, i) => recipient === remote.recipients[i]);
 }
@@ -113,6 +128,8 @@ export interface VaultSnapshot {
   active: boolean;
   paused: boolean;
   week: number;
+  day?: number;
+  dailySpent?: string;
   weeklySpent: string;
   totalSpent: string;
   balance: string;
@@ -121,7 +138,7 @@ export interface VaultSnapshot {
 export const verdictSchema = z.enum(['approved', 'rejected', 'needs_information']);
 export type Verdict = z.infer<typeof verdictSchema>;
 export type PaymentStatus = 'queued' | 'evaluating' | 'awaiting_finality' | 'approved' | 'executing' |
-  Verdict | 'expired' | 'failed' | 'settled' | 'verification_failed';
+  'awaiting_settlement' | Verdict | 'expired' | 'failed' | 'settled' | 'verification_failed';
 
 export interface StellarJournal {
   hash: string;
@@ -133,6 +150,18 @@ export interface StellarJournal {
 export interface GovernanceJournal {
   reference: string;
   rawTransaction: string;
+}
+
+export interface X402Authorization {
+  transaction: string;
+  authEntry: string;
+  validUntil: number;
+  preparedLedger?: number;
+}
+
+export interface X402RecoveryCursor {
+  cursor: string;
+  startLedger: number;
 }
 
 export interface Payment {
@@ -158,6 +187,9 @@ export interface Payment {
   registration?: GovernanceJournal;
   evaluation?: GovernanceJournal;
   settlement?: StellarJournal;
+  checkout?: X402Checkout;
+  x402Authorization?: X402Authorization;
+  x402RecoveryCursor?: X402RecoveryCursor;
   retryAt?: number;
   failures?: number;
 }

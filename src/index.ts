@@ -3,11 +3,11 @@ import { setTimeout as wait } from 'node:timers/promises';
 import { createApp } from './app.js';
 import { ConfigError, readConfig } from './config.js';
 import { createGovernance } from './genlayer.js';
-import { OwnerOperations } from './owner.js';
+import { createGitHubWake } from './github-wake.js';
+import { createReconciliation } from './reconciliation.js';
 import { createHttpServer } from './server.js';
 import { createStellar } from './stellar.js';
 import { MongoStore } from './store.js';
-import { PaymentWorker } from './worker.js';
 
 const report = (reference: string, code: string) => console.error(JSON.stringify({ reference, code }));
 
@@ -21,9 +21,12 @@ async function main() {
     await store.connect();
   } catch { throw new ConfigError('Could not connect to the configured MongoDB database.'); }
 
-  const owners = new OwnerOperations(store, stellar, Date.now, report);
-  const worker = new PaymentWorker(store, stellar, governance, Date.now, report);
-  const server = createHttpServer(createApp({ store, stellar, owners, appOrigin: config.appOrigin, report }));
+  const runtime = createReconciliation(store, stellar, governance, config, report);
+  const wakeWorker = config.githubWake ? createGitHubWake(config.githubWake) : undefined;
+  const wakeTelegram = config.githubWake ? createGitHubWake(config.githubWake, { coalesce: false }) : undefined;
+  const server = createHttpServer(createApp({ ...runtime, store, stellar, appOrigin: config.appOrigin, frontendProxyToken: config.frontendProxyToken,
+    report, wakeWorker,
+    telegram: wakeTelegram || config.telegram?.token ? runtime.telegram : undefined, wakeTelegram }));
   const abort = new AbortController();
   const shutdown = () => abort.abort();
   process.once('SIGINT', shutdown);
@@ -35,11 +38,11 @@ async function main() {
     await ready;
     console.log(`Stellar Policy Pay listening on ${config.host}:${config.port}`);
     while (!abort.signal.aborted) {
-      const results = await Promise.allSettled([worker.runOnce(), owners.runPending()]);
-      for (const result of results) if (result.status === 'rejected') report('worker', 'RECONCILIATION_RETRY');
-      const payment = results[0];
-      const idle = payment.status !== 'fulfilled' || !payment.value;
-      await wait(idle ? 5000 : 1000, undefined, { signal: abort.signal }).catch(() => {});
+      const pending = await runtime.reconcile().catch(() => {
+        report('worker', 'RECONCILIATION_RETRY');
+        return false;
+      });
+      await wait(pending ? 1000 : 5000, undefined, { signal: abort.signal }).catch(() => {});
     }
   } finally {
     process.off('SIGINT', shutdown);

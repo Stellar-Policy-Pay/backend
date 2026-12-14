@@ -1,21 +1,36 @@
 import { randomBytes } from 'node:crypto';
-import { Account, Address, BASE_FEE, Contract, Keypair, StrKey, Transaction, TransactionBuilder, hash, Operation, rpc, xdr } from '@stellar/stellar-sdk';
+import {
+  Account, Address, authorizeEntry, BASE_FEE, Contract, Keypair, StrKey, Transaction, TransactionBuilder,
+  hash, Operation, rpc, xdr,
+} from '@stellar/stellar-sdk';
 import { AppError, NETWORK, NETWORK_PASSPHRASE, USDC_CONTRACT, USDC_ISSUER, type Payment, type StellarJournal } from './domain.js';
 import { address, bytes32, decodeSnapshot, i128, policyScVal, verifiesPayout } from './stellar-xdr.js';
-import type { OwnerChain, OwnerIntent, OwnerPreparation, Settlement, StellarConfig } from './stellar-port.js';
+import { passkeyConstructor, PASSKEY_WASM_HASH, preparedOwnerEntry, verifyOwnerEntry } from './stellar-sponsor.js';
+import type { OwnerChain, OwnerIntent, OwnerPreparation, PasskeyChain, Settlement, StellarConfig } from './stellar-port.js';
+import { x402ApprovalSignature } from './x402.js';
+import { findX402Receipt, receiptContractEvents, scanX402Receipts, verifiesX402Receipt, type X402RecoveredReceipt, type X402RecoveryRpc } from './x402-recovery.js';
 
 export { verifiesPayout } from './stellar-xdr.js';
 export const PUBLIC_RPC_URL = 'https://soroban-testnet.stellar.org';
 const OWNER_TIME_LIMIT = 300;
 const PAYMENT_TIME_LIMIT = 120;
+const CCTP_MESSENGER = 'CDNG7HXAPBWICI2E3AUBP3YZWZELJLYSB6F5CC7WLDTLTHVM74SLRTHP';
+const SPONSOR_AUTH_LEDGERS = 80;
 const networkId = hash(Buffer.from(NETWORK_PASSPHRASE));
-type StellarRpc = Pick<rpc.Server, 'getAccount' | 'getNetwork' | 'simulateTransaction' | 'getTransaction' | 'sendTransaction'>;
+type StellarRpc = Pick<rpc.Server, 'getAccount' | 'getNetwork' | 'simulateTransaction' | 'getTransaction' | 'sendTransaction'> &
+  Partial<X402RecoveryRpc>;
+type Stellar = OwnerChain & Settlement & {
+  passkeyChain?: PasskeyChain;
+  lookupX402Receipt?(transaction: string, preparedLedger?: number): Promise<X402RecoveredReceipt | undefined>;
+};
 
 interface Options {
   rpcUrl: string;
   publicRpcUrl?: string;
   executorSecret: string;
   wasmHash: string;
+  vaultV2WasmHash?: string;
+  sponsorSecret?: string;
   now?: () => number;
 }
 
@@ -34,13 +49,14 @@ function contractId(owner: string, salt: Uint8Array) {
   return StrKey.encodeContract(hash(preimage.toXdr()));
 }
 
-function ownerOperation(owner: string, executor: string, wasmHash: Uint8Array, intent: OwnerIntent): { operation: xdr.Operation; vaultId: string } {
+function ownerOperation(owner: string, executor: string, wasmHash: Uint8Array, intent: OwnerIntent, v2: boolean): { operation: xdr.Operation; vaultId: string } {
   if (intent.type === 'setup') {
     const salt = randomBytes(32);
     return {
       vaultId: contractId(owner, salt),
       operation: Operation.createCustomContract({ address: new Address(owner), wasmHash, salt,
-        constructorArgs: [address(owner), address(executor), address(USDC_CONTRACT), policyScVal(intent.policy)] }),
+        constructorArgs: [address(owner), address(executor), address(USDC_CONTRACT), policyScVal(intent.policy),
+          ...(v2 ? [address(CCTP_MESSENGER)] : [])] }),
     };
   }
   const { vaultId } = intent;
@@ -48,6 +64,9 @@ function ownerOperation(owner: string, executor: string, wasmHash: Uint8Array, i
   if (intent.type === 'fund')
     return { vaultId, operation: new Contract(USDC_CONTRACT).call('transfer', address(owner), address(vaultId), i128(intent.amountUnits)) };
   if (intent.type === 'withdraw') return { vaultId, operation: vault.call('withdraw', i128(intent.amountUnits)) };
+  if (intent.type === 'bridge_withdraw') return { vaultId, operation: vault.call('bridge_withdraw',
+    bytes32(intent.transferId), i128(intent.amountUnits), xdr.ScVal.scvU32(intent.destinationDomain), bytes32(intent.mintRecipient),
+    i128(intent.maxFeeUnits), xdr.ScVal.scvU64(BigInt(intent.validUntil))) };
   const version = xdr.ScVal.scvU32(intent.expectedVersion);
   if (intent.type === 'configure') return { vaultId, operation: vault.call('configure', version, policyScVal(intent.policy)) };
   if (intent.type === 'rotate_executor') return { vaultId, operation: vault.call('rotate_executor', version, address(intent.executor)) };
@@ -68,21 +87,16 @@ function readOwnerSignature(owner: string, preparation: OwnerPreparation, signed
   return { hash: digest, signedXdr: tx.toXDR(), maxTime: preparation.maxTime, preparedLedger: preparation.preparedLedger };
 }
 
-function receiptEvents(receipt: rpc.Api.GetSuccessfulTransactionResponse) {
-  const { resultMetaXdr: meta } = receipt;
-  if (meta.type === 'v4') return meta.value.operations.flatMap(operation => operation.events);
-  if (meta.type === 'v3') return meta.value.sorobanMeta?.events ?? [];
-  return receipt.events.contractEventsXdr.flat();
-}
-
 type Receipt = { status: 'missing' | 'failed' | 'verification_failed' } |
   { status: 'no_matching_transaction' } | { status: 'confirmed'; receipt: rpc.Api.GetSuccessfulTransactionResponse };
 
-export function createStellar(options: Options, client?: StellarRpc): OwnerChain & Settlement {
+export function createStellar(options: Options, client?: StellarRpc): Stellar {
   const { rpcUrl, executorSecret, wasmHash, now = Date.now } = options;
   const server = client ?? new rpc.Server(rpcUrl, { timeout: 12_000, allowHttp: new URL(rpcUrl).protocol === 'http:' });
   const signer = Keypair.fromSecret(executorSecret);
   const executor = signer.publicKey();
+  const sponsor = options.sponsorSecret ? Keypair.fromSecret(options.sponsorSecret) : undefined;
+  const vaultV2 = options.vaultV2WasmHash ? Buffer.from(options.vaultV2WasmHash.replace(/^0x/, ''), 'hex') : undefined;
   if (!/^(?:0x)?[0-9a-fA-F]{64}$/.test(wasmHash)) throw new Error('SPP_TREASURY_WASM_HASH must be a 32-byte hex hash.');
   const uploaded = Buffer.from(wasmHash.replace(/^0x/, ''), 'hex');
   const config: StellarConfig = { network: NETWORK, networkPassphrase: NETWORK_PASSPHRASE, rpcUrl: options.publicRpcUrl || PUBLIC_RPC_URL,
@@ -102,17 +116,24 @@ export function createStellar(options: Options, client?: StellarRpc): OwnerChain
     return simulation.result.retval;
   }
 
-  async function prepare(source: string, operation: xdr.Operation, maxTime: number) {
+  async function prepare(source: string, operation: xdr.Operation, maxTime: number, authMode?: rpc.Api.SimulationAuthMode) {
     await checkNetwork();
     const raw = buildTx(await server.getAccount(source), operation, maxTime);
-    const simulation = await server.simulateTransaction(raw);
+    const simulation = await server.simulateTransaction(raw, undefined, authMode);
     if (rpc.Api.isSimulationRestore(simulation))
       throw new AppError('STELLAR_RESTORATION_REQUIRED', 'Restore the archived Stellar ledger entries before submitting this transaction.', 409);
     if (!rpc.Api.isSimulationSuccess(simulation) || !simulation.result)
       throw new AppError('STELLAR_SIMULATION_FAILED', 'Stellar could not simulate this transaction. Check the current vault state and USDC trustlines.', 409);
-    if (simulation.result.auth.some(entry => entry.credentials.type !== 'sorobanCredentialsSourceAccount'))
+    if (!authMode && simulation.result.auth.some(entry => entry.credentials.type !== 'sorobanCredentialsSourceAccount'))
       throw new AppError('ADDITIONAL_AUTH_REQUIRED', 'The Stellar operation requires authorization beyond the source wallet.', 409);
-    return { tx: rpc.assembleTransaction(raw, simulation).build(), preparedLedger: simulation.latestLedger };
+    return { tx: rpc.assembleTransaction(raw, simulation).build(), preparedLedger: simulation.latestLedger, auth: simulation.result.auth };
+  }
+
+  function sponsorJournal(tx: Transaction, key: Keypair, maxTime: number, preparedLedger: number): StellarJournal {
+    if (BigInt(tx.fee) > 10_000_000n)
+      throw new AppError('SPONSOR_FEE_LIMIT', 'The Stellar network fee exceeds the sponsorship limit.', 503);
+    tx.sign(key);
+    return { hash: txHash(tx), signedXdr: tx.toXDR(), maxTime, preparedLedger };
   }
 
   async function inspect(journal: StellarJournal): Promise<Receipt> {
@@ -137,16 +158,36 @@ export function createStellar(options: Options, client?: StellarRpc): OwnerChain
     return result.status === rpc.Api.GetTransactionStatus.SUCCESS ? { status: 'confirmed', receipt: result } : { status: 'failed' };
   }
 
-  return {
+  const chain: Stellar = {
     config, executor,
     async snapshot(vaultId) { return decodeSnapshot(await invokeRead(vaultId, 'snapshot')); },
     async prepareOwner(owner, intent) {
-      const { vaultId, operation } = ownerOperation(owner, executor, uploaded, intent);
-      const maxTime = Math.floor(now() / 1000) + OWNER_TIME_LIMIT;
-      const { tx, preparedLedger } = await prepare(owner, operation, maxTime);
-      return { xdr: tx.toXDR(), hash: txHash(tx), vaultId, maxTime, preparedLedger };
+      const v2 = StrKey.isValidContract(owner);
+      if (v2 && (!vaultV2 || !sponsor)) throw new AppError('PASSKEY_UNAVAILABLE', 'Sponsored Stellar vault actions are unavailable.', 503);
+      const { vaultId, operation } = ownerOperation(owner, executor, v2 ? vaultV2! : uploaded, intent, v2);
+      const deadline = Math.floor(now() / 1000) + OWNER_TIME_LIMIT;
+      const maxTime = intent.type === 'bridge_withdraw' ? Math.min(deadline, intent.validUntil) : deadline;
+      const { tx, preparedLedger, auth } = await prepare(v2 ? sponsor!.publicKey() : owner, operation, maxTime, v2 ? 'record' : undefined);
+      const authEntry = v2 ? preparedOwnerEntry(auth, owner, preparedLedger + SPONSOR_AUTH_LEDGERS).toXdr('base64') : undefined;
+      return { xdr: tx.toXDR(), hash: txHash(tx), vaultId, maxTime, preparedLedger, ...(authEntry ? { authEntry } : {}) };
     },
     validateOwnerSignature: readOwnerSignature,
+    async signSponsoredOwner(owner, preparation, signedAuthEntry) {
+      if (!sponsor || !preparation.authEntry) throw new AppError('INVALID_OWNER_AUTH', 'Prepare a passkey action first.');
+      if (preparation.maxTime <= Math.floor(now() / 1000))
+        throw new AppError('PREPARATION_EXPIRED', 'Prepare the transaction again. Its signing window expired.', 409);
+      const auth = verifyOwnerEntry(owner, preparation.authEntry, signedAuthEntry);
+      const [op] = new Transaction(preparation.xdr, NETWORK_PASSPHRASE).operations;
+      if (op?.type !== 'invokeHostFunction' || op.source)
+        throw new AppError('INVALID_OWNER_AUTH', 'The prepared action could not be sponsored.', 409);
+      const operation = Operation.invokeHostFunction({ func: op.func, auth: [auth] });
+      const { tx, preparedLedger } = await prepare(sponsor.publicKey(), operation, preparation.maxTime, 'enforce');
+      const [built] = tx.operations;
+      if (built?.type !== 'invokeHostFunction' || built.auth?.length !== 1 ||
+          built.auth[0]?.toXdr('base64') !== auth.toXdr('base64'))
+        throw new AppError('INVALID_OWNER_AUTH', 'Stellar did not preserve the signed authorization.', 409);
+      return sponsorJournal(tx, sponsor, preparation.maxTime, preparedLedger);
+    },
     async preparePayment(payment: Payment) {
       if (!payment.genlayerHash || payment.decision !== 'approved') throw new AppError('APPROVAL_MISSING', 'Payment needs a finalized GenLayer approval.');
       const nowSeconds = Math.floor(now() / 1000);
@@ -173,7 +214,7 @@ export function createStellar(options: Options, client?: StellarRpc): OwnerChain
     },
     async inspectPayment(payment, journal) {
       const outcome = await inspect(journal);
-      if (outcome.status === 'confirmed') return verifiesPayout(receiptEvents(outcome.receipt), payment) ? 'settled' : 'verification_failed';
+      if (outcome.status === 'confirmed') return verifiesPayout(receiptContractEvents(outcome.receipt), payment) ? 'settled' : 'verification_failed';
       if (outcome.status === 'no_matching_transaction') {
         const replay = await invokeRead(payment.vaultId, 'is_paid', bytes32(payment.id));
         return replay.type === 'scvBool' && !replay.value ? 'failed' : 'verification_failed';
@@ -181,4 +222,66 @@ export function createStellar(options: Options, client?: StellarRpc): OwnerChain
       return outcome.status;
     },
   };
+  const recovery = server.getEvents && server.getLatestLedger ? {
+    getEvents: server.getEvents.bind(server), getLatestLedger: server.getLatestLedger.bind(server),
+    getTransaction: server.getTransaction.bind(server),
+  } : undefined;
+  if (recovery) {
+    chain.lookupX402Receipt = async (transaction, preparedLedger) => {
+      await checkNetwork();
+      return findX402Receipt(recovery, { transaction, preparedLedger });
+    };
+  }
+  if (sponsor && vaultV2) {
+    const deployerAddress = sponsor.publicKey();
+    chain.passkeyChain = {
+      deployerAddress,
+      accountAddress: credentialId => contractId(deployerAddress, hash(Buffer.from(credentialId, 'base64url'))),
+      async prepareAccount(credentialId, publicKey) {
+        const { salt, args } = passkeyConstructor(credentialId, publicKey);
+        const operation = Operation.createCustomContract({ address: new Address(deployerAddress),
+          wasmHash: Buffer.from(PASSKEY_WASM_HASH, 'hex'), salt, constructorArgs: args });
+        const maxTime = Math.floor(now() / 1000) + OWNER_TIME_LIMIT;
+        const { tx, preparedLedger } = await prepare(deployerAddress, operation, maxTime);
+        return { address: contractId(deployerAddress, salt), journal: sponsorJournal(tx, sponsor, maxTime, preparedLedger) };
+      },
+      send: chain.send,
+      inspectOwner: chain.inspectOwner,
+    };
+    chain.prepareX402 = async payment => {
+      if (!payment.checkout || !payment.genlayerHash || payment.decision !== 'approved')
+        throw new AppError('APPROVAL_MISSING', 'Merchant settlement requires a finalized approval.');
+      const time = Math.floor(now() / 1000);
+      const validUntil = Math.min(Math.floor(payment.expiresAt / 1000), time + payment.checkout.requirements.maxTimeoutSeconds);
+      if (validUntil <= time) throw new AppError('REQUEST_EXPIRED', 'Payment authorization expired.');
+      const op = new Contract(USDC_CONTRACT).call('transfer', address(payment.vaultId), address(payment.recipient), i128(payment.amountUnits));
+      const simulated = await prepare(executor, op, validUntil, 'record');
+      const expires = simulated.preparedLedger + Math.max(1, Math.floor((validUntil - time) / 5));
+      const unsigned = preparedOwnerEntry(simulated.auth, payment.vaultId, expires);
+      const authorization = await authorizeEntry(unsigned, async (_preimage, payload) => ({
+        signatureScVal: x402ApprovalSignature(payment, validUntil, payload, signer),
+      }), expires, NETWORK_PASSPHRASE, payment.vaultId);
+      const [template] = simulated.tx.operations;
+      if (template?.type !== 'invokeHostFunction') throw new Error('Merchant transfer was not prepared.');
+      const replacement = Operation.invokeHostFunction({ func: template.func, auth: [authorization] });
+      const { tx } = await prepare(executor, replacement, validUntil, 'enforce');
+      return { transaction: tx.toXDR(), authEntry: authorization.toXdr('base64'), validUntil, preparedLedger: simulated.preparedLedger };
+    };
+    chain.inspectX402 = async (payment, transactionHash) => {
+      await checkNetwork();
+      const result = await server.getTransaction(transactionHash);
+      if (result.status === rpc.Api.GetTransactionStatus.NOT_FOUND) return 'missing';
+      return verifiesX402Receipt(result, transactionHash, payment) ? 'settled' : 'verification_failed';
+    };
+    if (recovery) chain.recoverX402 = async payment => {
+      const authorization = payment.x402Authorization;
+      if (!authorization) return undefined;
+      await checkNetwork();
+      const found = await scanX402Receipts(recovery, { transaction: authorization.transaction,
+        preparedLedger: authorization.preparedLedger, continuation: payment.x402RecoveryCursor });
+      if (!found || 'cursor' in found) return found;
+      return found.payer === payment.vaultId ? found.transactionHash : undefined;
+    };
+  }
+  return chain;
 }

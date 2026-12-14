@@ -47,6 +47,14 @@ describe("GenLayer StudioNet adapter", () => {
     expect(await governance.inspect(reference)).toBe("succeeded");
   });
 
+  it("recognizes numeric status with snake_case named status from StudioNet", async () => {
+    const governance = createGovernance(config);
+    sdk.getTransaction.mockResolvedValueOnce({ status: 7, status_name: "Finalized", ok: true });
+    expect(await governance.inspect(reference)).toBe("succeeded");
+    sdk.getTransaction.mockResolvedValueOnce({ status: 8, status_name: "Canceled", ok: false });
+    expect(await governance.inspect(reference)).toBe("failed");
+  });
+
   it("inspects missing writes without sending them", async () => {
     sdk.getTransaction.mockRejectedValue(Object.assign(new Error(), { name: "TransactionNotFoundError" }));
     expect(await createGovernance(config).inspect(reference)).toBe("missing");

@@ -1,3 +1,5 @@
+import { timingSafeEqual } from 'node:crypto';
+import { isIP } from 'node:net';
 import { Keypair } from '@stellar/stellar-sdk';
 import { z } from 'zod';
 import { AppError, NETWORK, accountAddress, hashText, parse, secret } from './domain.js';
@@ -82,4 +84,13 @@ export async function rateLimit(store: AtomicStore, scope: string, address: stri
     const next = existing ? { ...existing, count: existing.count + 1 } : { key, endsAt: now + 60_000, count: 1 };
     return { ...state, rateWindows: [...active.filter(window => window.key !== key), next] };
   });
+}
+
+export function clientAddress(headers: Headers, transportAddress: string, proxyToken?: string) {
+  const ip = headers.get('x-spp-client-ip');
+  const token = headers.get('x-spp-proxy-token');
+  if (!proxyToken || !ip || !isIP(ip) || token?.length !== proxyToken.length) return transportAddress;
+  const supplied = Buffer.from(token);
+  const expected = Buffer.from(proxyToken);
+  return supplied.length === expected.length && timingSafeEqual(supplied, expected) ? ip : transportAddress;
 }

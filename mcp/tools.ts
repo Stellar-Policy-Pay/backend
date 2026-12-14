@@ -38,7 +38,7 @@ export function createAgentPayServer(client: AgentPayClient) {
   server.registerTool("agentpay_payment_history", {
     title: "Read payment history",
     description: "Read only this agent's recent requests, newest first. Increase limit up to 100 to reconcile a lost response; there is no cursor or idempotency-key search endpoint. If the original ID is unknown, retry only the exact saved payload/key, never create a new key to guess whether a payment happened.",
-    inputSchema: z.object({ limit: z.number().int().min(1).max(100).default(20).describe("Maximum recent records to return; local slice of the API's bounded history") }).strict(),
+    inputSchema: z.object({ limit: z.number().int().min(1).max(100).default(20).describe("Maximum recent records to return from the API") }).strict(),
     outputSchema: successOutput(historyOutput), annotations: readOnly,
   }, ({ limit }) => result(() => client.history(limit)));
   return server;

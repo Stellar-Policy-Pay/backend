@@ -24,19 +24,23 @@ function selectPayment(state: State, now: number): Payment | undefined {
     const approved = state.payments.find(p => p.status === 'approved' && due(p, now));
     if (approved) return approved;
   }
+  const merchant = state.payments.find(p => p.status === 'awaiting_settlement' && due(p, now));
+  if (merchant) return merchant;
   if (!governing) return state.payments.find(p => (p.status === 'queued' || p.status === 'evaluating') && due(p, now));
   return undefined;
 }
 
 function terminal(status: Payment['status'], reason: string): Partial<Payment> {
-  return { status, reason, exactRequest: undefined, retryAt: undefined, failures: undefined };
+  return { status, reason, exactRequest: undefined, retryAt: undefined, failures: undefined, x402RecoveryCursor: undefined };
 }
 
-function expirePayments(state: State, now: number) {
+function expirePayments(state: State, now: number, canRecoverMerchant: boolean) {
   const current = prune(state, now);
   return {
     ...current,
-    payments: current.payments.map(p => pending(p.status) && p.status !== 'executing' && p.expiresAt <= now
+    payments: current.payments.map(p => pending(p.status) && p.status !== 'executing' &&
+      !(p.status === 'awaiting_settlement' && canRecoverMerchant) &&
+      Math.min(p.expiresAt, p.x402Authorization ? p.x402Authorization.validUntil * 1000 : p.expiresAt) <= now
       ? { ...p, ...terminal('expired', 'Payment authorization expired.'), retryAt: p.retryAt } : p),
   };
 }
@@ -61,7 +65,7 @@ export class PaymentWorker {
     const claimed = await this.store.update(state => {
       const now = this.now();
       if (state.workerLease && state.workerLease.expiresAt > now) return state;
-      const next = expirePayments(state, now);
+      const next = expirePayments(state, now, !!this.stellar.recoverX402);
       return { ...next, workerLease: { token, expiresAt: now + WORKER_LEASE_MS } };
     });
     if (claimed.workerLease?.token !== token) return false;
@@ -80,6 +84,7 @@ export class PaymentWorker {
     if (payment.settlement) return this.reconcilePayment(payment, token);
     if (payment.registration) return this.reconcileGovernance(payment, token, 'registration', payment.registration);
     if (payment.evaluation) return this.reconcileGovernance(payment, token, 'evaluation', payment.evaluation);
+    if (payment.status === 'awaiting_settlement') return this.reconcileMerchant(payment, token);
     const vault = await this.authority(payment);
     if (payment.status === 'approved') return this.execute(payment, token);
     return this.evaluate(payment, vault, token);
@@ -89,7 +94,7 @@ export class PaymentWorker {
     const vault = this.vaultFor(payment, (await this.store.read()).vaults);
     const snapshot = await this.stellar.snapshot(vault.id);
     assertPaymentAuthority(vault, snapshot, this.stellar.executor, this.now());
-    assertLimits(snapshot, payment.recipient, payment.amountUnits, []);
+    assertLimits(vault.id, snapshot, payment.recipient, payment.amountUnits, []);
     return vault;
   }
 
@@ -174,6 +179,16 @@ export class PaymentWorker {
   }
 
   private async execute(payment: Payment, token: string) {
+    if (payment.checkout) {
+      if (!this.stellar.prepareX402) throw new AppError('X402_UNAVAILABLE', 'Merchant authorization is unavailable.', 503);
+      const x402Authorization = await this.stellar.prepareX402(payment);
+      await this.patch(payment.id, token, (current, state) => {
+        this.vaultFor(current, state.vaults);
+        if (current.status !== 'approved') throw new AppError('LEASE_LOST', 'This payment is no longer ready for authorization.', 409);
+        return { ...current, status: 'awaiting_settlement', x402Authorization, retryAt: this.now() + 2 * POLL_MS, failures: undefined };
+      });
+      return;
+    }
     const journal = await this.stellar.preparePayment(payment);
     await this.patch(payment.id, token, (current, state) => {
       this.vaultFor(current, state.vaults);
@@ -183,6 +198,19 @@ export class PaymentWorker {
     });
     await this.stellar.send(journal);
     await this.wait(payment.id, token);
+  }
+
+  private async reconcileMerchant(payment: Payment, token: string) {
+    const recovered = await this.stellar.recoverX402?.(payment);
+    await this.patch(payment.id, token, current => {
+      if (current.status !== 'awaiting_settlement') return current;
+      if (typeof recovered === 'string') return { ...current, ...terminal('settled', current.reason ?? ''), transactionHash: recovered };
+      if (recovered) return { ...current, x402RecoveryCursor: recovered, retryAt: this.now() + POLL_MS, failures: undefined };
+      const validUntil = (current.x402Authorization?.validUntil ?? 0) * 1000;
+      if (this.now() >= validUntil + 2 * POLL_MS)
+        return { ...current, ...terminal('expired', 'No confirmed Stellar payment was found before the authorization expired.') };
+      return { ...current, retryAt: this.now() + 4 * POLL_MS, failures: undefined };
+    });
   }
 
   private async reconcilePayment(payment: Payment, token: string) {

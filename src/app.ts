@@ -1,9 +1,13 @@
 import { AppError, parse, pending, vaultAddress } from './domain.js';
-import { OwnerAuth, SESSION_MS, rateLimit, sessionCookieName } from './auth.js';
+import { OwnerAuth, SESSION_MS, clientAddress, rateLimit, sessionCookieName } from './auth.js';
 import { OwnerOperations } from './owner.js';
 import { Payments } from './payments.js';
 import type { OwnerChain, Settlement } from './stellar-port.js';
 import type { AtomicStore } from './store.js';
+import type { Passkeys } from './passkeys.js';
+import type { TelegramBot } from './telegram.js';
+import type { BridgeTransfers } from './bridge-service.js';
+import { CctpError } from './bridge/types.js';
 
 const MAX_BODY = 144_000;
 
@@ -53,21 +57,27 @@ interface AppOptions {
   store: AtomicStore;
   stellar: OwnerChain & Settlement;
   appOrigin: string;
+  frontendProxyToken?: string;
   now?: () => number;
   report?: (reference: string, code: string) => void;
   owners?: OwnerOperations;
   wakeWorker?: () => Promise<void>;
+  wakeTelegram?: () => Promise<void>;
+  passkeys?: Passkeys;
+  telegram?: TelegramBot;
+  bridge?: BridgeTransfers;
+  merchant?: (request: Request) => Promise<Response>;
 }
 
-export function createApp({ store, stellar, appOrigin, now = Date.now, report = () => {},
-  owners = new OwnerOperations(store, stellar, now, report), wakeWorker }: AppOptions) {
+export function createApp({ store, stellar, appOrigin, frontendProxyToken, now = Date.now, report = () => {},
+  owners = new OwnerOperations(store, stellar, now, report), wakeWorker, wakeTelegram, passkeys, telegram, bridge, merchant }: AppOptions) {
   const auth = new OwnerAuth(store, appOrigin, now);
   const payments = new Payments(store, stellar, now);
   const secure = new URL(appOrigin).protocol === 'https:';
 
   return async function app(request: Request, remoteAddress: string = 'unknown'): Promise<Response> {
     const method = request.method;
-    const pathname = new URL(request.url).pathname;
+    const { pathname, searchParams } = new URL(request.url);
     const origin = request.headers.get('origin');
     const headers = new Headers({ 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', vary: 'Origin' });
     if (origin === appOrigin) {
@@ -79,24 +89,48 @@ export function createApp({ store, stellar, appOrigin, now = Date.now, report = 
     try {
       if (method === 'OPTIONS' && origin === appOrigin) {
         headers.set('access-control-allow-methods', 'GET, POST, OPTIONS');
-        headers.set('access-control-allow-headers', 'Content-Type, Authorization');
+        headers.set('access-control-allow-headers', 'Content-Type, Authorization, X-SPP-Expected-Owner');
         headers.set('access-control-max-age', '600');
         return new Response(null, { status: 204, headers });
       }
       if (method === 'GET' && pathname === '/healthz') return ok({ status: 'ready' });
       const authRoute = pathname.startsWith('/api/auth/');
-      await rateLimit(store, authRoute ? 'auth-ip' : 'api-ip', remoteAddress, authRoute ? 600 : 1800, now());
-      if (method === 'GET' && pathname === '/api/config') return ok(stellar.config);
+      const ip = clientAddress(request.headers, remoteAddress, frontendProxyToken);
+      await rateLimit(store, authRoute ? 'auth-ip' : 'api-ip', ip, authRoute ? 600 : 1800, now());
+      if (method === 'GET' && pathname === '/api/config') return ok(passkeys || telegram || bridge
+        ? { ...stellar.config, fullOrbit: { passkeys: passkeys?.config, telegramBot: telegram?.botName,
+          ...(bridge ? { bridge: true } : {}), ...(stellar.prepareX402 ? { x402: true } : {}) } } : stellar.config);
+      if (method === 'GET' && merchant && pathname === '/api/demo/x402/data') return merchant(request);
+      if (method === 'POST' && telegram && pathname === '/api/telegram/webhook') {
+        const { pending } = await telegram.webhook(request.headers.get('x-telegram-bot-api-secret-token'), await readJson(request));
+        if (pending) await wakeTelegram?.();
+        return ok({});
+      }
       if (pathname.startsWith('/api/v1/')) {
         const key = bearer(request);
         await rateLimit(store, 'agent-vault', await payments.agentScope(key), 120, now());
+        if (pathname === '/api/v1/x402/authorizations' && method === 'POST' && stellar.prepareX402) {
+          const payment = await payments.createX402(key, await readJson(request));
+          if (pending(payment.status)) await wakeWorker?.();
+          return ok(payment, 202);
+        }
+        const checkout = stellar.prepareX402 && /^\/api\/v1\/x402\/authorizations\/([^/]+)(\/receipt)?$/.exec(pathname);
+        if (checkout?.[1]) {
+          if (method === 'GET' && !checkout[2]) return ok(await payments.getX402(key, checkout[1]));
+          if (method === 'POST' && checkout[2]) return ok(await payments.confirmX402(key, checkout[1], await readJson(request)));
+        }
         if (pathname === '/api/v1/payments') {
           if (method === 'POST') {
             const payment = await payments.create(key, await readJson(request));
             if (pending(payment.status)) await wakeWorker?.();
             return ok(payment, 202);
           }
-          if (method === 'GET') return ok(await payments.list(key));
+          if (method === 'GET') {
+            const limit = searchParams.get('limit');
+            if (limit !== null && !/^(?:[1-9][0-9]?|100)$/.test(limit))
+              throw new AppError('INVALID_INPUT', 'The payment history limit must be between 1 and 100.');
+            return ok(await payments.list(key, limit === null ? undefined : Number(limit)));
+          }
         }
         const id = /^\/api\/v1\/payments\/([^/]+)$/.exec(pathname)?.[1];
         if (method === 'GET' && id) return ok(await payments.get(key, id));
@@ -107,13 +141,30 @@ export function createApp({ store, stellar, appOrigin, now = Date.now, report = 
 
       const token = cookieToken(request);
       if (authRoute) {
+        if (passkeys && method === 'POST' && pathname.startsWith('/api/auth/passkey/')) {
+          await rateLimit(store, 'passkey-ip', ip, 12, now());
+          if (pathname === '/api/auth/passkey/options') return ok(await passkeys.options(await readJson(request)));
+          if (pathname === '/api/auth/passkey/verify') {
+            const result = await passkeys.verify(await readJson(request));
+            if (result.status === 'ready') {
+              const { token: passkeyToken, ...identity } = result;
+              headers.set('set-cookie', sessionCookie(passkeyToken, secure));
+              return ok(identity);
+            }
+            await wakeWorker?.();
+            return ok(result);
+          }
+        }
         if (method === 'POST' && pathname === '/api/auth/challenge') return ok(await auth.challenge(await readJson(request)));
         if (method === 'POST' && pathname === '/api/auth/verify') {
           const session = await auth.verify(await readJson(request));
           headers.set('set-cookie', sessionCookie(session.token, secure));
           return ok({ address: session.address });
         }
-        if (method === 'GET' && pathname === '/api/auth/session') return ok({ address: await auth.address(token) });
+        if (method === 'GET' && pathname === '/api/auth/session') {
+          const address = await auth.address(token);
+          return ok(passkeys ? await passkeys.identity(address) : { address });
+        }
         if (method === 'POST' && pathname === '/api/auth/logout') {
           await auth.logout(token);
           headers.set('set-cookie', sessionCookie('', secure, 0));
@@ -123,12 +174,32 @@ export function createApp({ store, stellar, appOrigin, now = Date.now, report = 
 
       if (pathname.startsWith('/api/owner/')) {
         const owner = await auth.address(token);
+        const expectedOwner = request.headers.get('x-spp-expected-owner');
+        if (method === 'POST' && expectedOwner !== null && expectedOwner !== owner)
+          throw new AppError('OWNER_SESSION_CHANGED', 'This tab is signed in as a different owner. Sign in again before retrying.', 401);
         await rateLimit(store, method === 'GET' ? 'owner-read' : 'owner-write', owner, method === 'GET' ? 120 : 60, now());
+        if (telegram && method === 'POST' && pathname === '/api/owner/telegram/pair') return ok(await telegram.pair(owner, await readJson(request)));
+        if (telegram && method === 'POST' && pathname === '/api/owner/telegram/unlink') return ok(await telegram.unlink(owner));
+        if (bridge && method === 'GET' && pathname === '/api/owner/bridge/routes') return ok(bridge.routes());
+        const transfers = bridge && /^\/api\/owner\/agents\/([^/]+)\/bridge-transfers(?:\/([^/]+)(\/submit)?)?$/.exec(pathname);
+        if (bridge && transfers) {
+          const vault = parse(vaultAddress, transfers[1]);
+          const [, , transferId, submit] = transfers;
+          if (!transferId && method === 'GET') return ok(await bridge.list(owner, vault));
+          if (!transferId && method === 'POST') return ok(await bridge.create(owner, vault, await readJson(request)), 201);
+          if (transferId && !submit && method === 'GET') return ok(await bridge.get(owner, vault, transferId));
+          if (transferId && submit && method === 'POST') {
+            const transfer = await bridge.submit(owner, vault, transferId, await readJson(request));
+            if (transfer.status === 'awaiting_attestation' || transfer.status === 'minting') await wakeWorker?.();
+            return ok(transfer, 202);
+          }
+        }
         if (method === 'GET' && pathname === '/api/owner/agents') return ok(await owners.list(owner));
         if (method === 'POST' && pathname === '/api/owner/setup') return ok(await owners.setup(owner, await readJson(request)), 201);
         if (method === 'POST' && pathname === '/api/owner/confirm') {
-          const operation = await owners.confirm(owner, await readJson(request));
-          if (operation.status === 'pending') await wakeWorker?.();
+          const { bridgeTransferId, ...operation } = await owners.confirm(owner, await readJson(request));
+          if (wakeWorker && (operation.status === 'pending' || (bridgeTransferId && await bridge?.needsWithdrawalWork(operation.vaultId, bridgeTransferId))))
+            await wakeWorker();
           return ok(operation);
         }
         const match = /^\/api\/owner\/agents\/([^/]+)(?:\/(actions|credentials))?$/.exec(pathname);
@@ -141,8 +212,9 @@ export function createApp({ store, stellar, appOrigin, now = Date.now, report = 
       }
       throw new AppError('NOT_FOUND', 'This API route was not found.', 404);
     } catch (error) {
-      if (!(error instanceof AppError)) report('http', 'UPSTREAM_UNAVAILABLE');
-      const failure = error instanceof AppError ? error : new AppError('UPSTREAM_UNAVAILABLE', 'The service is temporarily unavailable.', 503);
+      if (!(error instanceof AppError || error instanceof CctpError)) report('http', 'UPSTREAM_UNAVAILABLE');
+      const failure = error instanceof AppError || error instanceof CctpError ? error :
+        new AppError('UPSTREAM_UNAVAILABLE', 'The service is temporarily unavailable.', 503);
       if (failure.status === 429) headers.set('retry-after', '60');
       if (failure.status === 401 && pathname.startsWith('/api/v1/')) headers.set('www-authenticate', 'Bearer');
       return Response.json({ success: false, error: { code: failure.code, message: failure.message } }, { status: failure.status, headers });

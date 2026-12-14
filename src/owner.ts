@@ -1,23 +1,28 @@
 import { z } from 'zod';
 import { opaqueId } from './auth.js';
-import { AppError, accountAddress, amountSchema, amountUnits, displayAmount, hashText, parse, parsePolicy, paymentView, policyShape,
-  samePolicy, secret, type Vault, type VaultSnapshot } from './domain.js';
+import { AppError, accountAddress, amountSchema, amountUnits, displayAmount, hashText, parse, parsePolicy, paymentView, policyShape, vaultAddress,
+  samePolicy, secret, type StellarJournal, type Vault, type VaultSnapshot } from './domain.js';
 import { assertVaultIdentity, ownedVault } from './payments.js';
-import { assertStorageCapacity, prune, type AtomicStore, type OwnerOperation, type State } from './store.js';
+import { assertStorageCapacity, prune, sponsorBusy, type AtomicStore, type OwnerOperation, type State } from './store.js';
 import type { OwnerChain, OwnerIntent } from './stellar-port.js';
 
 const setupSchema = z.strictObject({ name: z.string().trim().min(1).max(80), ...policyShape });
 const actionSchema = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('fund'), amount: amountSchema }),
   z.strictObject({ type: z.literal('withdraw'), amount: amountSchema }),
-  z.strictObject({ type: z.literal('configure'), ...policyShape }),
+  z.strictObject({ type: z.literal('configure'), ...policyShape, expectedVersion: z.number().int().min(1).max(0xffff_ffff).optional() }),
   z.strictObject({ type: z.literal('pause') }),
   z.strictObject({ type: z.literal('revoke') }),
   z.strictObject({ type: z.literal('rotate_executor'), executor: accountAddress }),
 ]);
-const confirmationSchema = z.strictObject({ id: opaqueId, signedXdr: z.string().min(1).max(128_000) });
+const signature = z.string().min(1).max(128_000);
+const confirmationSchema = z.union([
+  z.strictObject({ id: opaqueId, signedXdr: signature }),
+  z.strictObject({ id: opaqueId, signedAuthEntry: signature }),
+]);
 
 const statusOf = (snapshot: VaultSnapshot) => !snapshot.active ? 'revoked' as const : snapshot.paused ? 'paused' as const : 'active' as const;
+const sponsorRetry = () => new AppError('SPONSOR_BUSY', 'The Stellar fee sponsor is handling another action. Retry this authorization.', 503);
 
 function ownedOperation(state: State, owner: string, id: string): OwnerOperation {
   const operation = state.operations.find(entry => entry.id === id && entry.owner === owner);
@@ -60,9 +65,11 @@ export class OwnerOperations {
         mandate: textAvailable ? vault.policy.mandate : '', textAvailable, synchronized,
         version: snapshot.policyVersion, recipients: snapshot.policy.recipients,
         perPayment: displayAmount(snapshot.policy.perPaymentUnits), weekly: displayAmount(snapshot.policy.weeklyUnits),
+        ...(snapshot.policy.dailyUnits ? { daily: displayAmount(snapshot.policy.dailyUnits) } : {}),
         lifetime: displayAmount(snapshot.policy.lifetimeUnits), validUntil: new Date(snapshot.policy.validUntil * 1000).toISOString(),
       },
       balance: displayAmount(snapshot.balance), weeklySpent: displayAmount(snapshot.weeklySpent), totalSpent: displayAmount(snapshot.totalSpent),
+      ...(snapshot.dailySpent ? { dailySpent: displayAmount(snapshot.dailySpent) } : {}),
       payments: state.payments.filter(entry => entry.vaultId === vaultId).toReversed().map(entry => paymentView(entry, true)),
     };
   }
@@ -70,6 +77,7 @@ export class OwnerOperations {
   async setup(owner: string, input: unknown) {
     const { name, ...rawPolicy } = parse(setupSchema, input);
     const policy = parsePolicy(rawPolicy, this.now());
+    this.requireBudgetVersion(vaultAddress.safeParse(owner).success, policy.dailyUnits);
     if (owner === this.stellar.config.executor)
       throw new AppError('EXECUTOR_IS_OWNER', 'Use a wallet separate from the service executor.');
     return this.prepare(owner, { type: 'setup', name, policy });
@@ -81,7 +89,10 @@ export class OwnerOperations {
     const snapshot = await this.stellar.snapshot(vaultId);
     assertVaultIdentity(vault, snapshot);
     if (action.type === 'configure') {
+      if (action.expectedVersion !== undefined && action.expectedVersion !== snapshot.policyVersion)
+        throw new AppError('POLICY_CHANGED', 'The vault policy changed. Reopen the form to start from the current policy.', 409);
       const policy = parsePolicy(action, this.now());
+      this.requireBudgetVersion(snapshot.policy.dailyUnits !== undefined, policy.dailyUnits);
       return this.prepare(owner, { type: 'configure', vaultId, policy, expectedVersion: snapshot.policyVersion });
     }
     if (action.type === 'fund' || action.type === 'withdraw')
@@ -89,13 +100,33 @@ export class OwnerOperations {
     return this.prepare(owner, { ...action, vaultId, expectedVersion: snapshot.policyVersion });
   }
 
+  private requireBudgetVersion(versionTwo: boolean, dailyUnits: string | undefined) {
+    if (versionTwo !== !!dailyUnits)
+      throw new AppError('INVALID_BUDGET', versionTwo ? 'Set a daily budget for this vault.' : 'Daily budgets require a passkey vault.');
+  }
+
+  async prepareBridge(owner: string, intent: Extract<OwnerIntent, {type: 'bridge_withdraw'}>) {
+    const vault = ownedVault(await this.store.read(), owner, intent.vaultId);
+    const snapshot = await this.stellar.snapshot(vault.id);
+    assertVaultIdentity(vault, snapshot);
+    if (!vaultAddress.safeParse(owner).success || !snapshot.policy.dailyUnits)
+      throw new AppError('BRIDGE_REQUIRES_PASSKEY', 'Create a passkey vault for cross-chain withdrawals.', 409);
+    return this.prepare(owner, intent);
+  }
+
   private async prepare(owner: string, intent: OwnerIntent) {
+    const id = intent.type === 'bridge_withdraw'
+      ? Buffer.from(hashText(JSON.stringify(['bridge-owner-operation', owner, intent.transferId])).slice(2), 'hex').toString('base64url')
+      : secret();
+    const bridge = intent.type === 'bridge_withdraw';
+    const existing = bridge ? (await this.store.read()).operations.find(item => item.id === id && item.owner === owner) : undefined;
+    if (existing) return this.prepared(existing);
     const preparation = await this.stellar.prepareOwner(owner, intent);
-    const id = secret();
     const now = this.now();
-    await this.store.update(state => {
+    const saved = await this.store.update(state => {
       if (intent.type !== 'setup') ownedVault(state, owner, intent.vaultId);
       const current = prune(state, now);
+      if (bridge && current.operations.some(item => item.id === id && item.owner === owner)) return current;
       if (current.operations.some(item => item.owner === owner && item.status === 'pending'))
         throw new AppError('OWNER_TRANSACTION_PENDING', 'Wait for your previous Stellar transaction to confirm.', 409);
       const operations = current.operations.filter(item => item.owner !== owner || item.status !== 'prepared');
@@ -103,18 +134,41 @@ export class OwnerOperations {
       assertStorageCapacity(next);
       return next;
     });
-    return { id, xdr: preparation.xdr };
+    return this.prepared(ownedOperation(saved, owner, id));
+  }
+
+  private prepared({ id, preparation }: OwnerOperation) {
+    return { id, xdr: preparation.xdr, ...(preparation.authEntry ? { authEntry: preparation.authEntry } : {}) };
   }
 
   async confirm(owner: string, input: unknown) {
-    const { id, signedXdr } = parse(confirmationSchema, input);
-    const first = ownedOperation(await this.store.read(), owner, id);
-    const digest = hashText(signedXdr);
+    const proof = parse(confirmationSchema, input);
+    const { id } = proof;
+    const initial = await this.store.read();
+    const first = ownedOperation(initial, owner, id);
+    const supplied = 'signedAuthEntry' in proof ? proof.signedAuthEntry : proof.signedXdr;
+    const digest = hashText(supplied);
     if (first.signedDigest) {
       this.assertDigest(first, digest);
-      return this.result(first.status === 'pending' ? await this.reconcile(first) : first);
+      return this.resumeSubmitted(first);
     }
-    const journal = this.stellar.validateOwnerSignature(owner, first.preparation, signedXdr);
+    const sponsored = first.preparation.authEntry !== undefined;
+    if (sponsored !== ('signedAuthEntry' in proof))
+      throw new AppError('INVALID_OWNER_AUTH', 'Use the signer type requested for this owner action.');
+    if (sponsored && !this.stellar.signSponsoredOwner)
+      throw new AppError('PASSKEY_UNAVAILABLE', 'Sponsored Stellar vault actions are unavailable.', 503);
+    const sponsorRevision = initial.sponsorRevision ?? 0;
+    if (sponsored && sponsorBusy(initial)) throw sponsorRetry();
+    let journal: StellarJournal;
+    try {
+      journal = sponsored ? await this.stellar.signSponsoredOwner!(owner, first.preparation, supplied)
+        : this.stellar.validateOwnerSignature(owner, first.preparation, supplied);
+    } catch (error) {
+      const persisted = ownedOperation(await this.store.read(), owner, id);
+      if (!persisted.signedDigest) throw error;
+      this.assertDigest(persisted, digest);
+      return this.resumeSubmitted(persisted);
+    }
     const saved = await this.store.update(state => {
       const current = ownedOperation(state, owner, id);
       if (current.signedDigest) { this.assertDigest(current, digest); return state; }
@@ -122,17 +176,30 @@ export class OwnerOperations {
         throw new AppError('PREPARATION_EXPIRED', 'Prepare the transaction again. Its signing window expired.', 409);
       if (state.operations.some(item => item.id !== id && item.owner === owner && item.status === 'pending'))
         throw new AppError('OWNER_TRANSACTION_PENDING', 'Wait for your previous Stellar transaction to confirm.', 409);
-      const next: State = { ...state, operations: state.operations.map(item => item.id === id
-        ? { ...item, journal, signedDigest: digest, status: 'pending', pollAt: this.now() + 8000 } : item) };
+      // Signing fetched the sponsor sequence before simulation. A completed claim can leave a stale sequence.
+      if (sponsored && (sponsorBusy(state) || (state.sponsorRevision ?? 0) !== sponsorRevision)) throw sponsorRetry();
+      const next: State = { ...state, ...(sponsored ? { sponsorRevision: sponsorRevision + 1 } : {}),
+        operations: state.operations.map(item => item.id === id
+        ? { ...item, journal, ...(item.intent.type === 'bridge_withdraw' ? { transactionHash: journal.hash } : {}),
+          signedDigest: digest, status: 'pending', pollAt: this.now() + 8000 } : item) };
       assertStorageCapacity(next);
       return next;
     });
     const operation = ownedOperation(saved, owner, id);
-    if (operation.status === 'pending') {
-      try { await this.stellar.send(journal); }
+    if (operation.status === 'pending' && operation.journal) {
+      try { await this.stellar.send(operation.journal); }
       catch { this.report(id, 'STELLAR_BROADCAST_PENDING'); }
     }
     return this.result(operation);
+  }
+
+  private async resumeSubmitted(operation: OwnerOperation) {
+    if (operation.status !== 'pending') return this.result(operation);
+    const current = await this.reconcile(operation).catch(() => {
+      this.report(operation.id, 'OWNER_RECONCILIATION_PENDING');
+      return operation;
+    });
+    return this.result(current);
   }
 
   async runPending() {
@@ -152,7 +219,8 @@ export class OwnerOperations {
   private result(operation: OwnerOperation) {
     if (operation.status === 'failed') throw new AppError('OWNER_TRANSACTION_FAILED', 'The Stellar transaction did not confirm. Prepare a new transaction.', 409);
     if (operation.status === 'verification_failed') throw new AppError('OWNER_VERIFICATION_FAILED', 'The Stellar receipt does not prove the requested action.', 409);
-    return { status: operation.status === 'confirmed' ? 'confirmed' as const : 'pending' as const, vaultId: operation.preparation.vaultId };
+    return { status: operation.status === 'confirmed' ? 'confirmed' as const : 'pending' as const, vaultId: operation.preparation.vaultId,
+      ...(operation.intent.type === 'bridge_withdraw' ? { bridgeTransferId: operation.intent.transferId } : {}) };
   }
 
   private async reconcile(operation: OwnerOperation): Promise<OwnerOperation> {
@@ -166,7 +234,7 @@ export class OwnerOperations {
       catch { this.report(id, 'STELLAR_BROADCAST_PENDING'); }
       return operation;
     }
-    const snapshot = outcome === 'confirmed' && intent.type !== 'fund' && intent.type !== 'withdraw'
+    const snapshot = outcome === 'confirmed' && intent.type !== 'fund' && intent.type !== 'withdraw' && intent.type !== 'bridge_withdraw'
       ? await this.stellar.snapshot(preparation.vaultId) : undefined;
     const saved = await this.store.update(state => {
       const current = ownedOperation(state, owner, id);

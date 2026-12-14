@@ -216,3 +216,28 @@ test('one owner hitting their rate limit leaves another authenticated owner behi
   expect(responses.filter(response => response.status === 429)).toHaveLength(1);
   expect((await f.request(path, undefined, second)).status).toBe(200);
 });
+
+test('a policy draft prepared from a stale on-chain version cannot overwrite a newer policy', async () => {
+  const f = fixture();
+  const session = await signIn(f);
+  await setup(f, session);
+  f.setSnapshot({ policyVersion: 2 });
+  const path = '/api/owner/agents/' + vaultId + '/actions';
+  const draft = { type: 'configure', ...policyInput, mandate: 'Purchase reports from approved vendors.' };
+  const stale = await f.request(path, { ...draft, expectedVersion: 1 }, session);
+  expect(stale.status).toBe(409);
+  expect(await stale.json()).toMatchObject({ error: { code: 'POLICY_CHANGED' } });
+  expect((await f.request(path, { ...draft, expectedVersion: 2 }, session)).status).toBe(201);
+});
+
+test('an owner command prepared in a stale tab cannot run under the new browser session', async () => {
+  const f = fixture();
+  const session = await signIn(f);
+  const differentOwner = Keypair.fromRawEd25519Seed(Buffer.alloc(32, 18)).publicKey();
+  const body = { name: 'Market agent', ...policyInput };
+  const stale = await f.request('/api/owner/setup', body, { ...session, 'x-spp-expected-owner': differentOwner });
+  expect(stale.status).toBe(401);
+  expect(await stale.json()).toMatchObject({ error: { code: 'OWNER_SESSION_CHANGED' } });
+  expect((await f.store.read()).operations).toEqual([]);
+  expect((await f.request('/api/owner/setup', body, { ...session, 'x-spp-expected-owner': owner.publicKey() })).status).toBe(201);
+});

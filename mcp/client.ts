@@ -135,7 +135,7 @@ export class AgentPayClient {
   }
   async history(limit = 20) {
     if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw new AgentPayClientError("INVALID_REQUEST", "History limit must be between 1 and 100.");
-    const data = await this.call("/api/v1/payments");
+    const data = await this.call("/api/v1/payments?limit=" + limit);
     if (!Array.isArray(data)) throw new AgentPayClientError("INVALID_RESPONSE", "AgentPay returned an invalid response.");
     return data.slice(0, limit).map(paymentResult);
   }

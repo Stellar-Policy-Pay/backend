@@ -12,11 +12,11 @@ const owner = Keypair.fromRawEd25519Seed(Buffer.alloc(32, 4)).publicKey();
 const executor = Keypair.fromRawEd25519Seed(Buffer.alloc(32, 8)).publicKey();
 const input = { recipient: owner, amount: '7.12', service: 'Research', purpose: 'Read the market report', idempotencyKey: 'report-1' };
 
-async function fixture() {
+async function fixture(recipients = [owner]) {
   let time = Date.parse('2026-11-28T20:00:00Z');
   const now = () => time;
   const advance = (ms = 15_000) => { time += ms; };
-  const policy = parsePolicy({ mandate: 'Purchase market reports.', perPayment: '10', weekly: '20', lifetime: '30', validUntil: '2027-06-01T00:00:00Z', recipients: [owner] }, now());
+  const policy = parsePolicy({ mandate: 'Purchase market reports.', perPayment: '10', weekly: '20', lifetime: '30', validUntil: '2027-06-01T00:00:00Z', recipients }, now());
   let snapshot: VaultSnapshot = { owner, executor, token: USDC_CONTRACT, policy, policyVersion: 1, active: true, paused: false, week: 2969, balance: '500000000', weeklySpent: '0', totalSpent: '0' };
   let onSnapshot: (() => Promise<unknown>) | undefined;
   const store = new MemoryStore({ vaults: [{ id: vaultId, name: 'Research agent', owner, policy, policyVersion: 1 }] });
@@ -101,6 +101,13 @@ test('concurrent payments reserve the same weekly budget and normalized retries 
   const original = await requests[0]!;
   expect((await f.create({ ...f.input, amount: '7.1200000', idempotencyKey: 'first' })).id).toBe(original.id);
   await expect(f.create({ ...f.input, amount: '7.13', idempotencyKey: 'first' })).rejects.toMatchObject({ code: 'IDEMPOTENCY_CONFLICT' });
+});
+
+test('rejects a vault as its own merchant before charging any budget or starting review', async () => {
+  const f = await fixture([owner, vaultId]);
+  await expect(f.create({ ...input, recipient: vaultId })).rejects.toMatchObject({ code: 'RECIPIENT_DENIED' });
+  expect((await f.store.read()).payments).toEqual([]);
+  expect(await f.worker().runOnce()).toBe(false);
 });
 
 test('a pruned payment retains its on-chain request ID across retries and credential rotation', async () => {

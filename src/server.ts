@@ -17,7 +17,11 @@ export function createHttpServer(handler: Handler) {
       }
       const request = new Request('http://localhost' + req.url, options);
       const response = await handler(request, req.socket.remoteAddress ?? 'unknown');
-      for (const [name, value] of response.headers) reply.setHeader(name, value);
+      for (const [name, value] of response.headers) {
+        if (name !== 'set-cookie') reply.setHeader(name, value);
+      }
+      const cookies = response.headers.getSetCookie();
+      if (cookies.length) reply.setHeader('set-cookie', cookies);
       reply.statusCode = response.status;
       reply.end(Buffer.from(await response.arrayBuffer()));
     } catch {

@@ -1,6 +1,7 @@
 import { BSON, MongoClient, MongoServerError } from 'mongodb';
 import { AppError, unresolved, type Payment, type StellarJournal, type Vault } from './domain.js';
 import type { OwnerIntent, OwnerPreparation } from './stellar-port.js';
+import type { BridgeTransfer } from './bridge-service.js';
 
 // Compare-and-swap pattern adapted from AgentPay, MIT, Copyright 2026 AgentPay contributors.
 export const DAY = 86_400_000;
@@ -15,8 +16,37 @@ export interface OwnerOperation {
   createdAt: number;
   journal?: StellarJournal;
   signedDigest?: string;
+  transactionHash?: string;
   pollAt?: number;
   status: 'prepared' | 'pending' | 'confirmed' | 'failed' | 'verification_failed';
+}
+
+export interface PasskeyChallenge {
+  id: string;
+  mode: 'register' | 'login';
+  challenge: string;
+  expiresAt: number;
+}
+
+export interface PasskeyRecord {
+  id: string;
+  address: string;
+  publicKey: string;
+  p256: string;
+  counter: number;
+  deployment?: StellarJournal;
+  ready?: boolean;
+  verificationFailed?: boolean;
+  retryAt?: number;
+}
+
+export interface TelegramUpdate {
+  id: number;
+  chatId: string;
+  command: 'start' | 'vault' | 'activity';
+  completedAt?: number;
+  retryAt?: number;
+  attempts?: number;
 }
 
 export interface State {
@@ -27,6 +57,15 @@ export interface State {
   sessions: { digest: string; address: string; expiresAt: number }[];
   rateWindows: { key: string; endsAt: number; count: number }[];
   workerLease?: { token: string; expiresAt: number };
+  sponsorRevision?: number;
+  passkeyChallenges?: PasskeyChallenge[];
+  passkeys?: PasskeyRecord[];
+  telegramPairs?: { digest: string; chatId: string; expiresAt: number; nonce?: string }[];
+  telegramLinks?: { owner: string; chatId: string }[];
+  telegramUpdates?: TelegramUpdate[];
+  telegramLease?: { token: string; expiresAt: number; updateId: number };
+  bridgeTransfers?: BridgeTransfer[];
+  bridgeLease?: { token: string; expiresAt: number };
 }
 
 export interface AtomicStore {
@@ -42,10 +81,21 @@ export function prune(state: State, now: number): State {
     challenges: state.challenges.filter(item => item.expiresAt > now),
     sessions: state.sessions.filter(item => item.expiresAt > now),
     rateWindows: state.rateWindows.filter(item => item.endsAt > now),
+    ...(state.passkeyChallenges ? { passkeyChallenges: state.passkeyChallenges.filter(item => item.expiresAt > now) } : {}),
+    ...(state.telegramPairs ? { telegramPairs: state.telegramPairs.filter(item => item.expiresAt > now) } : {}),
+    ...(state.telegramUpdates ? { telegramUpdates: state.telegramUpdates.filter(item =>
+      item.completedAt === undefined || item.completedAt + DAY > now) } : {}),
+    ...(state.bridgeTransfers ? { bridgeTransfers: state.bridgeTransfers.filter(item =>
+      item.status === 'awaiting_attestation' || item.status === 'minting' || item.createdAt + HISTORY_AGE > now) } : {}),
     payments: state.payments.filter(item => unresolved(item) || item.createdAt + HISTORY_AGE > now),
     operations: state.operations.filter(item => item.status === 'pending' || (item.status === 'prepared'
       ? item.preparation.maxTime * 1000 + DAY > now : item.createdAt + HISTORY_AGE > now)),
   };
+}
+
+export function sponsorBusy(state: State): boolean {
+  return state.operations.some(operation => operation.status === 'pending' && !!operation.preparation.authEntry) ||
+    !!state.passkeys?.some(passkey => passkey.deployment && !passkey.ready);
 }
 
 export function assertStorageCapacity(state: State) {

@@ -1,0 +1,78 @@
+{
+  "schemaVersion": 2,
+  "network": "stellar:testnet",
+  "verifiedAt": "2026-12-14T13:43:00Z",
+  "explorer": {
+    "stellar": "https://stellar.expert/explorer/testnet",
+    "genlayer": "https://genlayer-explorer.vercel.app"
+  },
+  "wallets": {
+    "deployer": "GDQSSQXZX6FAFUTNPQRCE2WVXQI2O443LSLHNJ2MGETFLLH6PSPH2SFT",
+    "executor": "GBUFSRKHAEYKETRK4LAPLVODSNU4IDZKABF2WBEQJZK7QP7EYYNN3UH3",
+    "sponsor": "GCUUJNWXPDP2VGFQRHLG32YNI44GEALGATLQLH7ZDHKMQGCIS7RMFSJN",
+    "cctpRelayer": "GCBQMDCEICNDEVADJC2P7HYRVY2PNP47PF5GP44KXXGWTMO2FHKVMGBX",
+    "referenceOwner": "GCLZLIMRLYDM56Q7KGQYA2ZVXNMH22PKUADAXCGIB4KKFBTCHW44UV6Y",
+    "referenceRecipient": "GDVIEIGDYPGXV74XRG2QCAF4NZJ6UQFNACY542PCROL4UGULOVBC6FO6",
+    "genlayerOperator": "0x6f956aD8BaA84d8a836B3836c357Ce0bf1d40DE4"
+  },
+  "contracts": {
+    "legacyVault": {
+      "wasmHash": "008fe4db6e979fa828b6aee17a0f50163f0b7fe51f7b79d5ed4354dc6527441b",
+      "uploadTransaction": "f358e2887766e90759fc7f697cde90f4864a6582e5a4671512892a8ae13e5489",
+      "uploadLedger": 5975957
+    },
+    "v2Vault": {
+      "wasmHash": "fb5e5dcc1fe797fbb646e75ea097e5061248196891c0f45b2b784b9611259724",
+      "uploadTransaction": "2c4da4890f4529b969ce1cc2bd84a0493e786a1b283a789356a4e37aca36b28c",
+      "uploadLedger": 6244882
+    },
+    "genlayerReviewer": {
+      "chainId": 61999,
+      "contract": "0x51c27A76F6b2bD6D8311F18fba3D12907D8f61B2",
+      "deploymentTransaction": "0xeab9187c708d361bdbe59d00f537abbc74f2921172ff564aa26f1e549cb4586b",
+      "status": "FINALIZED",
+      "executionResult": "FINISHED_WITH_RETURN"
+    }
+  },
+  "referenceVaults": [
+    {
+      "name": "Research agent",
+      "contract": "CARL2WFTG75ATWW77JBLOKTELRSIQPQUZDEXGJ2QXEQGFCM43L3CUTFC",
+      "setupTransaction": "acfbfedd10b4d8d8e603bb26b83f928406f3bdc46c0c7541abd2c263a23e62bd",
+      "setupLedger": 6246373,
+      "fundingTransaction": "251165d7093538c406a7cd800915c3d0010478ac2e476fb984295569ea7aea38",
+      "fundingLedger": 6246375,
+      "fundedAmount": "0.1000000"
+    },
+    {
+      "name": "Backup agent",
+      "contract": "CAXZWZLTFQDKRMTZ3DPUTHD5JWXX6KW6MNOMJP3W6NLDJN6WJW7PE64P",
+      "setupTransaction": "fde211e96fc0e1bf6c352e6c631bcac9ee214ed58100e178ed466128575e2fd9",
+      "setupLedger": 6246379,
+      "fundingTransaction": "1fc9b584b9c954fc31f473d0caa046a4d1c019edea1ea5f58376e5353f227c11",
+      "fundingLedger": 6246385,
+      "fundedAmount": "0.1000000"
+    }
+  ],
+  "verifiedPayment": {
+    "requestId": "0xf7fb78e359774fa5be98e99c79d9ac0ef079d76cf1f8e4db22b043cd100e3f69",
+    "vault": "CARL2WFTG75ATWW77JBLOKTELRSIQPQUZDEXGJ2QXEQGFCM43L3CUTFC",
+    "status": "settled",
+    "decision": "approved",
+    "amount": "0.0100000",
+    "genlayerTransaction": "0x49bc921a039d99468964f3a39854b7eb9fa18ed097bbb0d2b91e908a3832202c",
+    "stellarTransaction": "2c77d134fad96c89387c127ff42b46e5604fb7a749888238ba28d3bf8e63d10c",
+    "stellarLedger": 6246425
+  },
+  "verifiedRejection": {
+    "requestId": "0xe8885bffa9cd74a35e8621a7c17450e1352a97f2d5652c04533b78109952988e",
+    "vault": "CARL2WFTG75ATWW77JBLOKTELRSIQPQUZDEXGJ2QXEQGFCM43L3CUTFC",
+    "status": "rejected",
+    "decision": "rejected",
+    "genlayerTransaction": "0x2428f7b6e70e38184c19bf1b6aef13183e60a5df0f70a31368a0293b80e32db0"
+  },
+  "isolationCheck": {
+    "crossVaultCredentialDenied": true,
+    "backupVaultSpent": "0.0000000"
+  }
+}

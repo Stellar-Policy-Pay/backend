@@ -1,0 +1,59 @@
+name: Reconcile Stellar Policy Pay
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '3,13,23,33,43,53 * * * *'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: stellar-policy-pay-reconcile
+  cancel-in-progress: false
+
+jobs:
+  reconcile:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Reconcile durable work
+        run: node --import tsx src/reconcile-cli.ts
+        env:
+          SPP_APP_ORIGIN: ${{ vars.SPP_APP_ORIGIN }}
+          SPP_MONGODB_URI: ${{ secrets.SPP_MONGODB_URI }}
+          SPP_MONGODB_DATABASE: ${{ vars.SPP_MONGODB_DATABASE }}
+          SPP_MONGODB_COLLECTION: ${{ vars.SPP_MONGODB_COLLECTION }}
+          SPP_STELLAR_RPC_URL: ${{ secrets.SPP_STELLAR_RPC_URL }}
+          SPP_PUBLIC_STELLAR_RPC_URL: ${{ vars.SPP_PUBLIC_STELLAR_RPC_URL }}
+          SPP_EXECUTOR_SECRET: ${{ secrets.SPP_EXECUTOR_SECRET }}
+          SPP_TREASURY_WASM_HASH: ${{ vars.SPP_TREASURY_WASM_HASH }}
+          SPP_STELLAR_SPONSOR_SECRET: ${{ secrets.SPP_STELLAR_SPONSOR_SECRET }}
+          SPP_VAULT_V2_WASM_HASH: ${{ vars.SPP_VAULT_V2_WASM_HASH }}
+          SPP_CCTP_STELLAR_RELAYER_SECRET: ${{ secrets.SPP_CCTP_STELLAR_RELAYER_SECRET }}
+          SPP_CCTP_EVM_RELAYER_KEY: ${{ secrets.SPP_CCTP_EVM_RELAYER_KEY }}
+          SPP_CCTP_EVM_RPC_URLS: ${{ secrets.SPP_CCTP_EVM_RPC_URLS }}
+          SPP_CCTP_SOLANA_RELAYER_SECRET: ${{ secrets.SPP_CCTP_SOLANA_RELAYER_SECRET }}
+          SPP_CCTP_SOLANA_FEE_RECIPIENT: ${{ vars.SPP_CCTP_SOLANA_FEE_RECIPIENT }}
+          SPP_CCTP_SOLANA_RPC_URL: ${{ secrets.SPP_CCTP_SOLANA_RPC_URL }}
+          SPP_CCTP_APTOS_RELAYER_KEY: ${{ secrets.SPP_CCTP_APTOS_RELAYER_KEY }}
+          SPP_CCTP_APTOS_RPC_URL: ${{ secrets.SPP_CCTP_APTOS_RPC_URL }}
+          SPP_CCTP_STARKNET_RELAYER_ADDRESS: ${{ vars.SPP_CCTP_STARKNET_RELAYER_ADDRESS }}
+          SPP_CCTP_STARKNET_RELAYER_KEY: ${{ secrets.SPP_CCTP_STARKNET_RELAYER_KEY }}
+          SPP_CCTP_STARKNET_RPC_URL: ${{ secrets.SPP_CCTP_STARKNET_RPC_URL }}
+          SPP_CCTP_STARKNET_MAX_FEE_FRI: ${{ vars.SPP_CCTP_STARKNET_MAX_FEE_FRI }}
+          SPP_CCTP_VERIFIED_DIRECTIONS: ${{ vars.SPP_CCTP_VERIFIED_DIRECTIONS }}
+          SPP_GENLAYER_RPC_URL: ${{ secrets.SPP_GENLAYER_RPC_URL }}
+          SPP_GENLAYER_PRIVATE_KEY: ${{ secrets.SPP_GENLAYER_PRIVATE_KEY }}
+          SPP_GENLAYER_CONTRACT: ${{ vars.SPP_GENLAYER_CONTRACT }}
+          SPP_TELEGRAM_BOT_USERNAME: ${{ vars.SPP_TELEGRAM_BOT_USERNAME }}
+          SPP_TELEGRAM_WEBHOOK_SECRET: ${{ secrets.SPP_TELEGRAM_WEBHOOK_SECRET }}
+          SPP_TELEGRAM_BOT_TOKEN: ${{ secrets.SPP_TELEGRAM_BOT_TOKEN }}

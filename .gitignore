@@ -4,3 +4,14 @@ coverage/
 .env
 .env.*
 !.env.example
+.vercel/
+*.pem
+*.key
+*.p12
+*.pfx
+*keystore*
+*.db
+*.sqlite
+*.sqlite3
+.vercel
+.env*

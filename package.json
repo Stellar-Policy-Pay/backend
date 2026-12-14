@@ -17,11 +17,13 @@
   },
   "dependencies": {
     "@modelcontextprotocol/server": "^2.4.0",
+    "@noble/curves": "1.9.1",
+    "@simplewebauthn/server": "13.3.3",
     "@stellar/stellar-sdk": "17.4.0",
     "@vercel/queue": "0.11.0",
     "genlayer-js": "2.0.0",
     "mongodb": "7.9.1",
-    "viem": "^2.40.0",
+    "viem": "^2.58.13",
     "zod": "^4.0.0"
   },
   "devDependencies": {
@@ -32,8 +34,14 @@
     "vitest": "4.1.12"
   },
   "overrides": {
+    "cross-spawn": "7.1.2",
     "@vercel/queue": {
-      "minimatch": "11.0.2"
-    }
+      "minimatch": "11.0.13"
+    },
+    "ws": "8.23.2"
+  },
+  "optionalDependencies": {
+    "@aptos-labs/ts-sdk": "8.0.1",
+    "starknet": "10.8.0"
   }
 }

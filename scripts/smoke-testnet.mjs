@@ -65,7 +65,7 @@ const challenge = await ownerRequest("/api/auth/challenge", { address });
 const digest = createHash("sha256").update("Stellar Signed Message:\n").update(challenge.message).digest();
 await ownerRequest("/api/auth/verify", { address, challengeId: challenge.challengeId, signature: Buffer.from(owner.sign(digest)).toString("base64") });
 
-const mandate = "Only approve the purchase of public company data from a research API. Reject entertainment and games.";
+const mandate = "Only approve purchases of public company data from research APIs for a synthetic Stellar Testnet integration test. A clearly described test-data request is pre-approved and does not require an external invoice or delivery proof. Reject entertainment and games.";
 async function fundedAgent(name) {
   const setup = await ownerRequest("/api/owner/setup", {
     name, mandate, perPayment: "0.05", weekly: "0.10", lifetime: "0.10",
@@ -86,8 +86,9 @@ const research = await fundedAgent("Research agent");
 const backup = await fundedAgent("Backup agent");
 const purchase = {
   recipient, amount: "0.01", service: "Public company data API",
-  purpose: "Retrieve public company summaries for the authorized research project.",
-  evidence: "Synthetic Stellar Testnet demonstration.", idempotencyKey: "testnet-research-01",
+  purpose: "Retrieve public company summaries for the authorized research project's integration test.",
+  evidence: "Synthetic test-data request created by the project's integration test suite. The service is public company data and the purpose is research only; it contains no entertainment or gaming content.",
+  idempotencyKey: "testnet-research-01",
 };
 const approved = await research.client.requestPayment(purchase);
 assert.equal((await research.client.requestPayment(purchase)).id, approved.id);

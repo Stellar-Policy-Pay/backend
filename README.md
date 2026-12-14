@@ -4,6 +4,41 @@ Agents can already buy API access with stablecoins on Stellar. This backend lets
 
 [Developer docs](https://stellar-policy-pay.vercel.app/docs) · [Wallet workspace](https://stellar-policy-pay.vercel.app/workspace) · [API health](https://stellar-policy-pay-api.vercel.app/healthz) · [Contracts](https://github.com/Stellar-Policy-Pay/contracts) · [Frontend](https://github.com/Stellar-Policy-Pay/frontend)
 
+## Changes made for Stellar Hacks: Full Orbit
+
+The backend adds passkey owner sessions, fee sponsorship through a dedicated Stellar Testnet account, Circle CCTP transfer reconciliation, Telegram pairing, and x402 merchant authorizations. The public Testnet links above describe the existing deployment. The new flow has local fixture coverage.
+
+| Interface | Behavior |
+| --- | --- |
+| `POST /api/auth/passkey/options`, `POST /api/auth/passkey/verify` | Start and verify one passkey ceremony. A sign-in can resume a pending account deployment. |
+| `GET /api/owner/bridge/routes`, `GET /api/owner/agents/:vault/bridge-transfers` | Show route readiness and saved transfers for the owner. |
+| `POST /api/owner/agents/:vault/bridge-transfers` and `POST .../:id/submit` | Prepare a deposit or withdrawal and attach a signed deposit's source hash. Withdrawals use the existing owner confirmation endpoint with a signed Soroban authorization entry. |
+| `POST /api/v1/x402/authorizations`, `GET .../:id`, `POST .../:id/receipt` | Request policy review, retrieve a scoped x402 payload, and attach the settlement hash. |
+| `GET /api/demo/x402/data` | Sample paid data endpoint for an x402 Stellar Testnet merchant. |
+| `POST /api/telegram/webhook` | Authenticated Telegram updates for private pairing and status commands. |
+
+Use `npm run test:coverage` to exercise the local checks. Configure the app settings from [the example environment](.env.example). Use separate Stellar signers for the baseline executor, the passkey sponsor, and the CCTP mint relayer. `SPP_VAULT_V2_WASM_HASH` identifies the compiled v2 vault artifact on the selected Testnet. Configure the passkey RP using the same `SPP_APP_ORIGIN` that users open in their browsers.
+
+On Vercel, set the same high-entropy token in the frontend's `BACKEND_PROXY_TOKEN` and the backend's `SPP_FRONTEND_PROXY_TOKEN` to apply per-client limits to proxied workspace requests.
+
+Destination relayers are available for Stellar Testnet, EVM testnets, Solana Devnet, Aptos Testnet, and Starknet Sepolia. `SPP_CCTP_EVM_RPC_URLS` maps Circle domains to EVM RPC URLs. Solana uses an existing Circle USDC token account and the configured Circle fee recipient. Aptos requires a funded Ed25519 relayer. Starknet requires its SDK, a funded Cairo 1 account, and a Sepolia RPC. Set `SPP_CCTP_STARKNET_MAX_FEE_FRI` to override the default cap of 1 STRK per mint. [Example environment](.env.example)
+
+The workspace can send deposits directly from EVM wallets. Solana, Aptos, and Starknet deposits use a prepared transaction handoff to the source wallet. In `SPP_CCTP_VERIFIED_DIRECTIONS`, list verified pairs as comma-separated `sourceDomain-destinationDomain` entries. Live testnet round trips remain pending. Circle Sandbox rejected both Stellar–Sui directions, so Sui remains disabled. [Circle domain list](https://developers.circle.com/cctp/concepts/supported-chains-and-domains)
+
+For the Telegram bot, configure `SPP_TELEGRAM_BOT_USERNAME`, `SPP_TELEGRAM_WEBHOOK_SECRET`, and the GitHub dispatch settings on the Vercel backend. Configure GitHub Actions with the same database, username, and webhook secret. Add the BotFather token as the `SPP_TELEGRAM_BOT_TOKEN` Actions secret. Register Telegram's webhook at the backend's `/api/telegram/webhook` URL with the matching webhook secret. The receiver saves each private update by its Telegram ID before dispatching the workflow. The workflow replies to `/start`, `/vault`, and `/activity`, then exits when its work is done. A local worker can process replies when its environment includes the bot token. [Workflow configuration](.github/workflows/reconcile.yml)
+
+Configure `SPP_X402_MERCHANT_RECIPIENT` and `SPP_X402_FACILITATOR_API_KEY` for the example merchant, and approve that recipient in the vault. The example agent reads `SPP_APP_ORIGIN` and `SPP_AGENT_API_KEY` and resumes a purchase from the same file.
+
+```sh
+node --env-file-if-exists=.env --import tsx examples/x402-agent.ts /tmp/stellar-policy-pay-purchase.json
+```
+
+### Request-triggered GitHub reconciliation
+
+With `SPP_GITHUB_WAKE_TOKEN` set, saving a request that needs processing dispatches `reconcile.yml`. The workflow uses a token scoped to the backend repository with Actions write permission. `SPP_GITHUB_WAKE_REPOSITORY` and `SPP_GITHUB_WAKE_REF` select that workflow’s repository and ref. Vercel Queues also receive a wake in the hosted API. The job opens the same durable store and runs the same worker as the Vercel callback. The worker’s lease, saved signed transactions, and pending operation state coordinate simultaneous wakes and retries. The workflow also runs a scheduled recovery check.
+
+Set the repository variables and secrets referenced by [the workflow](.github/workflows/reconcile.yml) to the same runtime database and Testnet configuration when activating it. The local dispatch tests use a fake GitHub transport.
+
 - [Architecture and controls](#architecture-and-controls)
 - [Credential scope and incident response](#credential-scope-and-incident-response)
 - [REST and MCP](#rest-and-mcp)
@@ -89,7 +124,7 @@ curl --fail-with-body -sS "$SPP_BASE_URL/api/v1/payments/$SPP_PAYMENT_ID" \
 | --- | --- |
 | `POST /api/v1/payments` | `202` with the request ID and current state. Use a positive decimal string for `amount`, with up to seven fractional digits. |
 | `GET /api/v1/payments/:id` | `200` with the request, verdict, and available transaction references. IDs use lowercase `0x`-prefixed 32-byte hex. |
-| `GET /api/v1/payments` | `200` with retained requests for this vault, newest first. |
+| `GET /api/v1/payments` | `200` with retained requests for this vault, newest first. Pass `?limit=20` for a smaller result. The optional limit accepts 1–100. |
 | `GET /api/config` | Public Stellar network, token contract, issuer, and executor address. |
 
 Success responses use `{ "success": true, "data": ... }`. Errors use `{ "success": false, "error": { "code": "...", "message": "..." } }`. The owning wallet can read the reasoning in the workspace. [Request schema and error paths](src/payments.ts) · [Payment response fields](src/domain.ts)

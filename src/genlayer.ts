@@ -21,6 +21,12 @@ export interface Governance {
 
 const hasDigest = (value: string): value is Hex => /^0x[0-9a-f]{64}$/.test(value);
 
+function receiptStatus(receipt: unknown): string {
+  const value = receipt as { statusName?: unknown; status_name?: unknown; status?: unknown; lifecycle?: { state?: unknown } };
+  const status = value.statusName ?? value.status_name ?? value.status ?? value.lifecycle?.state ?? "";
+  return String(status).toUpperCase();
+}
+
 function missingTransaction(error: unknown): boolean {
   let cursor = error;
   for (let depth = 0; depth < 6; depth++) {
@@ -85,7 +91,7 @@ export function createGovernance(options: { rpcUrl: string; privateKey: string; 
           hash: reference as Parameters<typeof client.getTransaction>[0]["hash"],
         });
         if (!receipt) return "missing";
-        const status = receipt.statusName ?? receipt.status;
+        const status = receiptStatus(receipt);
         if (status === TransactionStatus.CANCELED) return "failed";
         if (status !== TransactionStatus.FINALIZED) return "pending";
         return isSuccessful(receipt) ? "succeeded" : "failed";

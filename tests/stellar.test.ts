@@ -84,7 +84,7 @@ function snapshotScVal() {
   });
 }
 
-function rpcFixture() {
+function rpcFixture(settings: Parameters<typeof createStellar>[0] = options, authAddress?: string) {
   let acceptedTx: Transaction | undefined;
   let ledgerEnd = now() / 1000;
   let oldestLedger = 300;
@@ -98,7 +98,7 @@ function rpcFixture() {
   const client = {
     async getNetwork() { return { passphrase, protocolVersion: '26' }; },
     async getAccount(source: string) { return new Account(source, '15'); },
-    async simulateTransaction(tx: Transaction): Promise<rpc.Api.SimulateTransactionResponse> {
+    async simulateTransaction(tx: Transaction, _resources?: unknown, mode?: rpc.Api.SimulationAuthMode): Promise<rpc.Api.SimulateTransactionResponse> {
       simulated.push(tx);
       const operation = tx.operations[0];
       const invoke = operation?.type === 'invokeHostFunction' && operation.func.type === 'hostFunctionTypeInvokeContract' ? operation.func.value : undefined;
@@ -106,7 +106,16 @@ function rpcFixture() {
       if (simulationError) return { ...response, error: 'simulation error' };
       const fn = invoke?.functionName.toString();
       const retval = fn === 'snapshot' ? snapshotScVal() : fn === 'is_paid' ? xdr.ScVal.scvBool(alreadyPaid) : xdr.ScVal.scvVoid();
-      return { ...response, transactionData: new SorobanDataBuilder().setResourceFee(1000), minResourceFee: '1000', result: { auth: [], retval } };
+      const authorized = operation?.type === 'invokeHostFunction' && operation.func.type === 'hostFunctionTypeCreateContractV2'
+        ? xdr.SorobanAuthorizedFunction.sorobanAuthorizedFunctionTypeCreateContractV2HostFn(operation.func.value)
+        : invoke ? xdr.SorobanAuthorizedFunction.sorobanAuthorizedFunctionTypeContractFn(invoke) : undefined;
+      const auth = mode === 'record' && authAddress && authorized ? [new xdr.SorobanAuthorizationEntry({
+        credentials: xdr.SorobanCredentials.sorobanCredentialsAddress(new xdr.SorobanAddressCredentials({
+          address: new Address(authAddress).toScAddress(), nonce: 47n, signatureExpirationLedger: 0, signature: xdr.ScVal.scvVoid(),
+        })),
+        rootInvocation: new xdr.SorobanAuthorizedInvocation({ function: authorized, subInvocations: [] }),
+      })] : [];
+      return { ...response, transactionData: new SorobanDataBuilder().setResourceFee(1000), minResourceFee: '1000', result: { auth, retval } };
     },
     async sendTransaction(tx: Transaction): Promise<rpc.Api.SendTransactionResponse> {
       acceptedTx = tx;
@@ -128,7 +137,7 @@ function rpcFixture() {
     },
   };
   return {
-    stellar: createStellar(options, client), simulated,
+    stellar: createStellar(settings, client), simulated,
     setReceipt: (status: rpc.Api.GetTransactionStatus, nextEvents = events) => { stage = status; events = nextEvents; },
     setLedger: (closeTime: number, start: number, paid: boolean) => { ledgerEnd = closeTime; oldestLedger = start; alreadyPaid = paid; },
     setPassphrase: (value: string) => { passphrase = value; },
@@ -172,6 +181,67 @@ test('reads Soroban snapshots and prepares owner-only Soroban setup and account 
     expect(invocation.func.value.functionName.toString()).toBe(method);
     if ('expectedVersion' in action) expect(invocation.func.value.args[0]?.toXdr('base64')).toBe(xdr.ScVal.scvU32(2).toXdr('base64'));
   }
+});
+
+const sponsor = Keypair.fromRawEd25519Seed(Buffer.alloc(32, 17));
+const fullOrbit = { ...options, sponsorSecret: sponsor.secret(), vaultV2WasmHash: 'd'.repeat(64) };
+
+test('prepares v2 vaults and keeps the sponsor signature distinct from the owner proof', async () => {
+  const account = Address.contract(Buffer.alloc(32, 21)).toString();
+  const f = rpcFixture(fullOrbit, account);
+  const prepared = await f.stellar.prepareOwner(account, { type: 'setup', name: 'Wallet user', policy: { ...policy, dailyUnits: '150000000' } });
+  const template = new Transaction(prepared.xdr, Networks.TESTNET);
+  expect(template.source).toBe(sponsor.publicKey());
+  expect(template.signatures).toHaveLength(0);
+  const [create] = template.operations;
+  if (create?.type !== 'invokeHostFunction' || create.func.type !== 'hostFunctionTypeCreateContractV2') throw new Error('Expected v2 deployment.');
+  expect(create.func.value.constructorArgs).toHaveLength(5);
+  const challenge = xdr.SorobanAuthorizationEntry.fromXdr(prepared.authEntry!, 'base64');
+  if (challenge.credentials.type !== 'sorobanCredentialsAddress') throw new Error('Expected owner authorization.');
+  const signature = xdr.ScVal.scvBytes(Buffer.alloc(64, 18));
+  const signed = new xdr.SorobanAuthorizationEntry({ rootInvocation: challenge.rootInvocation,
+    credentials: xdr.SorobanCredentials.sorobanCredentialsAddress(new xdr.SorobanAddressCredentials({
+      address: challenge.credentials.value.address, nonce: challenge.credentials.value.nonce,
+      signatureExpirationLedger: challenge.credentials.value.signatureExpirationLedger, signature,
+    })) });
+  const journal = await f.stellar.signSponsoredOwner!(account, prepared, signed.toXdr('base64'));
+  const result = new Transaction(journal.signedXdr, Networks.TESTNET);
+  expect(result.source).toBe(sponsor.publicKey());
+  expect(sponsor.verify(result.hash(), result.signatures[0]!.signature.value)).toBe(true);
+  const [signedOperation] = result.operations;
+  expect(signedOperation?.type === 'invokeHostFunction' && signedOperation.auth?.[0]?.toXdr('base64')).toBe(signed.toXdr('base64'));
+  expect((await f.stellar.passkeyChain!.prepareAccount('ab'.repeat(24), Buffer.of(4, ...Buffer.alloc(64, 6))))).toMatchObject({
+    address: f.stellar.passkeyChain!.accountAddress('ab'.repeat(24)),
+  });
+});
+
+test('sponsored x402 proof authorizes only the native SAC transfer and reconciles its exact receipt', async () => {
+  const f = rpcFixture(fullOrbit, vault);
+  const checkout = {
+    resource: { url: 'https://data.example/research' },
+    requirements: { scheme: 'exact', network: 'stellar:testnet', asset: USDC_CONTRACT, payTo: payment.recipient, amount: payment.amountUnits,
+      maxTimeoutSeconds: 120, extra: { areFeesSponsored: true } },
+  } as const;
+  const approved: Payment = { ...payment, decision: 'approved', checkout };
+  const proof = await f.stellar.prepareX402!(approved);
+  const tx = new Transaction(proof.transaction, Networks.TESTNET);
+  expect(tx.signatures).toHaveLength(0);
+  expect(proof).toMatchObject({ validUntil: 1800000120, preparedLedger: 400 });
+  const [op] = tx.operations;
+  if (op?.type !== 'invokeHostFunction' || op.func.type !== 'hostFunctionTypeInvokeContract') throw new Error('Expected official USDC transfer.');
+  expect(op.func.value.functionName.toString()).toBe('transfer');
+  expect(Address.fromScAddress(op.func.value.contractAddress).toString()).toBe(USDC_CONTRACT);
+  expect(op.auth?.[0]?.toXdr('base64')).toBe(proof.authEntry);
+  tx.sign(executor);
+  const transactionHash = Buffer.from(tx.hash()).toString('hex');
+  await f.stellar.send({ hash: transactionHash, signedXdr: tx.toXDR(), maxTime: proof.validUntil, preparedLedger: 400 });
+  f.setReceipt(rpc.Api.GetTransactionStatus.SUCCESS, [transfer()]);
+  f.setLedger(proof.validUntil, 300, true);
+  expect(await f.stellar.inspectX402!({ ...approved, x402Authorization: proof }, transactionHash)).toBe('settled');
+  expect(await f.stellar.inspectX402!({ ...approved, x402Authorization: { ...proof, authEntry: 'unrelated' } }, transactionHash))
+    .toBe('verification_failed');
+  f.failSimulation();
+  expect(await f.stellar.inspectX402!({ ...approved, x402Authorization: proof }, transactionHash)).toBe('settled');
 });
 
 test('payout recovery checks the prepared envelope, RPC history window and on-chain replay marker', async () => {

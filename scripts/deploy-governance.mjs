@@ -24,11 +24,27 @@ if (args[0] === "--resume") {
 }
 console.error(`StudioNet deployment ${hash}`);
 const receipt = await client.waitForTransactionReceipt({ hash, waitUntil: "finalized", interval: 5000, retries: 60 });
-if ((receipt.statusName ?? receipt.status) !== TransactionStatus.FINALIZED || !isSuccessful(receipt)) {
+const lifecycleState = String(receipt.lifecycle?.state ?? "").toUpperCase();
+const receiptStatus = String(receipt.statusName ?? receipt.status_name ?? receipt.status ?? "").toUpperCase();
+if (lifecycleState !== TransactionStatus.FINALIZED && receiptStatus !== TransactionStatus.FINALIZED) {
   throw new Error(`StudioNet deployment ${hash} did not finalize successfully.`);
 }
-const contract = receipt.data?.contract_address ?? receipt.txDataDecoded?.contractAddress;
+if (!isSuccessful(receipt)) throw new Error(`StudioNet deployment ${hash} failed execution.`);
+const contract =
+  receipt.data?.contract_address ??
+  receipt.txDataDecoded?.contractAddress ??
+  receipt.to_address;
 if (typeof contract !== "string" || !isAddress(contract)) {
   throw new Error(`Look up the deployed contract in the finalized StudioNet receipt ${hash}.`);
+}
+let schema;
+try {
+  schema = await client.getContractSchema(contract);
+} catch (error) {
+  throw new Error(`Finalized transaction ${hash} did not expose a readable contract at ${contract}: ${error.message}`);
+}
+const methods = schema?.methods ?? {};
+for (const method of ["register_policy", "evaluate", "get_policy", "get_decision"]) {
+  if (!(method in methods)) throw new Error(`Contract ${contract} is missing expected method ${method}.`);
 }
 console.log(JSON.stringify({ chainId: 61999, contract, transactionHash: hash, operator: account.address }, null, 2));

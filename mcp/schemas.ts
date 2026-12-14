@@ -13,7 +13,7 @@ export const paymentOutput = z.object({
   purpose: z.string(),
   policyVersion: z.number().int().positive(),
   status: z.enum([
-    "queued", "evaluating", "awaiting_finality", "approved", "executing", "settled",
+    "queued", "evaluating", "awaiting_finality", "approved", "executing", "awaiting_settlement", "settled",
     "rejected", "needs_information", "expired", "failed", "verification_failed",
   ]),
   decision: z.enum(["approved", "rejected", "needs_information"]).optional(),

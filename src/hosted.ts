@@ -1,12 +1,11 @@
 import { send } from '@vercel/queue';
 import { createApp } from './app.js';
 import { readConfig } from './config.js';
-import { unresolved } from './domain.js';
 import { createGovernance } from './genlayer.js';
-import { OwnerOperations } from './owner.js';
+import { createGitHubWake } from './github-wake.js';
+import { createReconciliation } from './reconciliation.js';
 import { createStellar } from './stellar.js';
 import { MongoStore } from './store.js';
-import { PaymentWorker } from './worker.js';
 
 const topic = 'stellar-payments';
 const report = (reference: string, code: string) => console.error(JSON.stringify({ reference, code }));
@@ -26,17 +25,20 @@ async function connect() {
     await store.close();
     throw error;
   }
-  const owners = new OwnerOperations(store, stellar, Date.now, report);
-  const worker = new PaymentWorker(store, stellar, governance, Date.now, report);
-  const app = createApp({ store, stellar, owners, appOrigin: config.appOrigin, report, wakeWorker });
-  return {
-    app,
-    async reconcile() {
-      await Promise.all([worker.runOnce(), owners.runPending()]);
-      const state = await store.read();
-      return state.payments.some(unresolved) || state.operations.some(operation => operation.status === 'pending');
-    },
-  };
+  const runtime = createReconciliation(store, stellar, governance, config, report);
+  const githubWake = config.githubWake ? createGitHubWake(config.githubWake) : undefined;
+  const wake = githubWake ? async () => {
+    const [queued, dispatched] = await Promise.allSettled([wakeWorker(), githubWake()]);
+    if (queued.status === 'rejected') report('wake', 'VERCEL_QUEUE_WAKE_FAILED');
+    if (dispatched.status === 'rejected') report('wake', 'GITHUB_ACTIONS_WAKE_FAILED');
+    if (queued.status === 'rejected' && dispatched.status === 'rejected') throw new Error('Neither worker wake was accepted.');
+  } : wakeWorker;
+  const wakeTelegram = config.githubWake ? createGitHubWake(config.githubWake, { coalesce: false })
+    : config.telegram?.token ? wakeWorker : undefined;
+  const app = createApp({ ...runtime, store, stellar, appOrigin: config.appOrigin, frontendProxyToken: config.frontendProxyToken,
+    report, wakeWorker: wake,
+    telegram: wakeTelegram ? runtime.telegram : undefined, wakeTelegram });
+  return { app, reconcile: runtime.reconcile };
 }
 
 let runtime: ReturnType<typeof connect> | undefined;

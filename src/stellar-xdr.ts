@@ -7,6 +7,7 @@ export const bytes32 = (value: string) => xdr.ScVal.scvBytes(Buffer.from(value.s
 
 export function policyScVal(policy: OnChainPolicy) {
   const fields = {
+    ...(policy.dailyUnits ? { daily_budget: i128(policy.dailyUnits) } : {}),
     mandate_hash: bytes32(policy.mandateHash),
     per_payment_limit: i128(policy.perPaymentUnits),
     recipients: xdr.ScVal.scvVec(policy.recipients.map(address)),
@@ -26,11 +27,12 @@ function readScMap(value: xdr.ScVal) {
   });
   const fields = new Map(entries);
   if (fields.size !== entries.length) throw new Error('Duplicate Soroban map keys.');
-  return (key: string): xdr.ScVal => {
+  const get = (key: string): xdr.ScVal => {
     const field = fields.get(key);
     if (!field) throw new Error('Missing Soroban map field.');
     return field;
   };
+  return Object.assign(get, { has: (key: string) => fields.has(key) });
 }
 
 function readAddress(value: xdr.ScVal): string {
@@ -74,6 +76,7 @@ export function decodeSnapshot(value: xdr.ScVal): VaultSnapshot {
   const policy: OnChainPolicy = {
     mandateHash: readBytes32(policyField('mandate_hash')),
     perPaymentUnits: readAmount(policyField('per_payment_limit'), MAX_UNITS),
+    ...(policyField.has('daily_budget') ? { dailyUnits: readAmount(policyField('daily_budget'), MAX_UNITS) } : {}),
     weeklyUnits: readAmount(policyField('weekly_budget'), MAX_UNITS),
     lifetimeUnits: readAmount(policyField('total_budget'), MAX_UNITS),
     validUntil: readU64(policyField('valid_until')),
@@ -82,6 +85,7 @@ export function decodeSnapshot(value: xdr.ScVal): VaultSnapshot {
   return {
     owner: readAddress(field('owner')), executor: readAddress(field('executor')), token: readAddress(field('token')), policy,
     policyVersion: readU32(field('policy_version')), active: readBool(field('active')), paused: readBool(field('paused')),
+    ...(policy.dailyUnits ? { day: readU64(field('day')), dailySpent: readAmount(field('daily_spent')) } : {}),
     week: readU64(field('week')), weeklySpent: readAmount(field('weekly_spent')), totalSpent: readAmount(field('total_spent')),
     balance: readAmount(field('balance')),
   };
@@ -91,6 +95,18 @@ function eventMatches(event: xdr.ContractEvent, contract: string, eventName: str
   const first = event.body.value.topics[0];
   return event.type.name === 'contract' && !!event.contractId && StrKey.encodeContract(event.contractId.value) === contract &&
     first?.type === 'scvSymbol' && first.value === eventName;
+}
+
+export function verifiesX402Transfer(events: readonly xdr.ContractEvent[], payment: Pick<Payment, 'vaultId' | 'recipient' | 'amountUnits'>): boolean {
+  try {
+    const transfers = events.filter(event => eventMatches(event, USDC_CONTRACT, 'transfer') &&
+      event.body.value.topics[1]?.type === 'scvAddress' && readAddress(event.body.value.topics[1]) === payment.vaultId);
+    const [transfer] = transfers;
+    if (transfers.length !== 1 || !transfer || transfer.body.value.topics.length !== 4) return false;
+    const [,, destination, asset] = transfer.body.value.topics;
+    return !!destination && readAddress(destination) === payment.recipient && asset?.type === 'scvString' &&
+      asset.value === `USDC:${USDC_ISSUER}` && readAmount(transfer.body.value.data) === payment.amountUnits;
+  } catch { return false; }
 }
 
 // Receipt binding adapted from the AgentPay Aevum settlement adapter (MIT).
