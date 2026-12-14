@@ -7,13 +7,15 @@
     "frontend": {
       "url": "https://stellar-policy-pay.vercel.app",
       "deploymentId": "dpl_EbAejf4A1kL473VctwceLe5M9jo7",
-      "commit": "549cff8"
+      "runtimeCommit": "9ede82f",
+      "latestRepoCommit": "549cff8"
     },
     "api": {
       "url": "https://stellar-policy-pay-api.vercel.app",
       "healthUrl": "https://stellar-policy-pay-api.vercel.app/healthz",
       "deploymentId": "dpl_45LbzeYYWDSYyQSaGHxVW2bfwr6Z",
-      "commit": "2fdcead"
+      "runtimeCommit": "2fdcead",
+      "latestRepoCommit": "3ec712b"
     }
   },
   "github": {
