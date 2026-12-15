@@ -61,9 +61,25 @@
     "createdBy": "production /api/owner/setup",
     "setupTransaction": "68ecd386277ada4dc1b21c792a04edb595de4b7498792cd64556bb67e2500f11",
     "setupLedger": 6248775,
-    "policyVersion": 1,
+    "fundingTransaction": "a73c50f7a4065001256d24afc93f58af0f01dd52473060da9427a78e6d75690b",
+    "fundingLedger": 6252371,
+    "fundedAmount": "0.0500000",
+    "policyConfigureTransaction": "eb57c76bd3bcdb07ce17abc2b72c608f3bf53dc2cd8339f3ad50132879578e36",
+    "policyConfigureLedger": 6252475,
+    "policyVersion": 2,
     "status": "active",
-    "verifiedAt": "2026-12-14T16:58:48Z"
+    "verifiedAt": "2026-12-14T22:12:53Z",
+    "verifiedPayment": {
+      "requestId": "0x5ca0252bebe1153e2d344c8c58d68d68bce4cb87450d995138f75a5fed587d33",
+      "status": "settled",
+      "decision": "approved",
+      "amount": "0.0010000",
+      "genlayerTransaction": "0x656588c0b624577369fd6bee655a73640568cd0b3dfde5ef66dd77060bda5946",
+      "stellarTransaction": "2dd67be3a5ea9fbe4637e8bdda31a4846e88d006f5ec7cfb7c3314030361ac4a",
+      "stellarLedger": 6252544,
+      "vaultBalanceAfter": "0.0490000",
+      "weeklySpentAfter": "0.0010000"
+    }
   },
   "verifiedPayment": {
     "requestId": "0xf7fb78e359774fa5be98e99c79d9ac0ef079d76cf1f8e4db22b043cd100e3f69",

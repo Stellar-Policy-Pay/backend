@@ -83,6 +83,15 @@
     "auth": "invalid API key 401, unauthenticated owner 401, SEP-53 challenge/session 200",
     "database": "owner session and vault persistence verified against the production collection",
     "writePath": "production vault prepared, signed, deployed, and indexed",
+    "productionPayment": {
+      "requestId": "0x5ca0252bebe1153e2d344c8c58d68d68bce4cb87450d995138f75a5fed587d33",
+      "status": "settled",
+      "decision": "approved",
+      "amount": "0.0010000",
+      "genlayerTransaction": "0x656588c0b624577369fd6bee655a73640568cd0b3dfde5ef66dd77060bda5946",
+      "stellarTransaction": "2dd67be3a5ea9fbe4637e8bdda31a4846e88d006f5ec7cfb7c3314030361ac4a",
+      "stellarLedger": 6252544
+    },
     "frontend": {
       "unitTests": 54,
       "playwrightTests": 16,
