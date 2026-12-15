@@ -15,7 +15,7 @@
       "healthUrl": "https://stellar-policy-pay-api.vercel.app/healthz",
       "deploymentId": "dpl_45LbzeYYWDSYyQSaGHxVW2bfwr6Z",
       "runtimeCommit": "2fdcead",
-      "latestRepoCommit": "3ec712b"
+      "latestRepoCommit": "b2bed2a"
     }
   },
   "github": {
@@ -28,7 +28,7 @@
     },
     "latestSuccessfulWorkflows": {
       "contracts": { "runId": 49318188880, "commit": "35d8c66", "conclusion": "success" },
-      "backend": { "runId": 49314637865, "commit": "2fdcead", "conclusion": "success" },
+      "backend": { "runId": 49460067277, "commit": "b2bed2a", "conclusion": "success" },
       "frontend": { "runId": 49381376655, "commit": "549cff8", "conclusion": "success" }
     }
   },
