@@ -79,6 +79,15 @@
       "stellarLedger": 6252544,
       "vaultBalanceAfter": "0.0490000",
       "weeklySpentAfter": "0.0010000"
+    },
+    "verifiedRejection": {
+      "requestId": "0x962c4e30a2bcb5c3dd05d036091c99e054384dffbff86137729a2032fcaab0bc",
+      "status": "rejected",
+      "decision": "rejected",
+      "genlayerTransaction": "0xa03de6d9d52f958a10ba13858f7742d8823033131687d06641bba326561e7f5e",
+      "stellarTransaction": null,
+      "vaultBalanceAfter": "0.0490000",
+      "weeklySpentAfter": "0.0010000"
     }
   },
   "verifiedPayment": {

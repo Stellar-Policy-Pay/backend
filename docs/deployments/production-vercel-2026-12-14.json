@@ -92,6 +92,13 @@
       "stellarTransaction": "2dd67be3a5ea9fbe4637e8bdda31a4846e88d006f5ec7cfb7c3314030361ac4a",
       "stellarLedger": 6252544
     },
+    "productionRejection": {
+      "requestId": "0x962c4e30a2bcb5c3dd05d036091c99e054384dffbff86137729a2032fcaab0bc",
+      "status": "rejected",
+      "decision": "rejected",
+      "genlayerTransaction": "0xa03de6d9d52f958a10ba13858f7742d8823033131687d06641bba326561e7f5e",
+      "stellarTransaction": null
+    },
     "frontend": {
       "unitTests": 54,
       "playwrightTests": 16,
