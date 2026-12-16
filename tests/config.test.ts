@@ -27,6 +27,24 @@ test('normalizes accepted WASM digests and verified CCTP domain pairs', () => {
   expect([...config.cctp.directions]).toEqual(['6-27', '27-6']);
 });
 
+test('uses a 100 XLM sponsor fee cap and accepts explicit overrides', () => {
+  const sponsor = Keypair.fromRawEd25519Seed(Buffer.alloc(32, 6)).secret();
+  const stellarRelay = Keypair.fromRawEd25519Seed(Buffer.alloc(32, 7)).secret();
+  const base = readConfig({ ...env, SPP_STELLAR_SPONSOR_SECRET: sponsor, SPP_VAULT_V2_WASM_HASH: 'c'.repeat(64),
+    SPP_CCTP_STELLAR_RELAYER_SECRET: stellarRelay });
+  expect(base.stellar.sponsorFeeLimit).toBe(1_000_000_000n);
+  expect(base.cctp.relayer.stellar?.feeLimit).toBe(1_000_000_000n);
+  const custom = readConfig({ ...env, SPP_STELLAR_SPONSOR_SECRET: sponsor, SPP_VAULT_V2_WASM_HASH: 'c'.repeat(64),
+    SPP_CCTP_STELLAR_RELAYER_SECRET: stellarRelay, SPP_SPONSOR_FEE_LIMIT_STROOPS: '2500000000',
+    SPP_CCTP_STELLAR_MINT_FEE_LIMIT_STROOPS: '3000000000' });
+  expect(custom.stellar.sponsorFeeLimit).toBe(2_500_000_000n);
+  expect(custom.cctp.relayer.stellar?.feeLimit).toBe(3_000_000_000n);
+});
+
+test.each(['0', '-1', 'not-a-number', '1000000000000000'])('rejects an invalid sponsor fee cap %s', value => {
+  expect(() => readConfig({ ...env, SPP_SPONSOR_FEE_LIMIT_STROOPS: value })).toThrow('SPP_SPONSOR_FEE_LIMIT_STROOPS');
+});
+
 test.each([
   ['SPP_APP_ORIGIN', 'https://wrong.example/path'], ['SPP_APP_ORIGIN', 'a broken URL'], ['SPP_PORT', '99999'],
   ['SPP_PUBLIC_STELLAR_RPC_URL', 'https://public.example/?apiKey=sensitive'], ['SPP_STELLAR_RPC_URL', 'http://insecure.example/'],

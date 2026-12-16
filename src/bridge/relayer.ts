@@ -38,7 +38,7 @@ export interface EvmMintTransport {
 }
 
 export interface CctpRelayerSettings {
-  stellar?: { rpcUrl: string; secret: string };
+  stellar?: { rpcUrl: string; secret: string; feeLimit?: bigint };
   evm?: readonly { domain: number; rpcUrl: string; privateKey: Hex }[];
   solana?: SolanaRelaySettings;
   aptos?: AptosMintSettings;
@@ -73,6 +73,7 @@ function stellarEvents(receipt: rpc.Api.GetSuccessfulTransactionResponse) {
 
 function stellarRelay(settings: NonNullable<CctpRelayerSettings['stellar']>, client: StellarMintRpc | undefined, now: () => number): CctpMintHandler {
   const signer = Keypair.fromSecret(settings.secret);
+  const feeLimit = settings.feeLimit ?? 1_000_000_000n;
   const stellar = client ?? new rpc.Server(settings.rpcUrl, { timeout: 12_000, allowHttp: new URL(settings.rpcUrl).protocol === 'http:' });
   const submit = queued();
   const route = requireCctpRoute(STELLAR_CCTP_DOMAIN);
@@ -95,7 +96,7 @@ function stellarRelay(settings: NonNullable<CctpRelayerSettings['stellar']>, cli
     if (simulation.result.auth.length > 0)
       throw new CctpError('CCTP_MINT_UNEXPECTED_AUTH', 'Stellar returned unexpected authorization for the CCTP mint.', 409);
     const signed = rpc.assembleTransaction(tx, simulation).build();
-    if (BigInt(signed.fee) > 10_000_000n) throw new CctpError('CCTP_SPONSOR_FEE_LIMIT', 'The Stellar mint fee exceeds the relay limit.', 503);
+    if (BigInt(signed.fee) > feeLimit) throw new CctpError('CCTP_SPONSOR_FEE_LIMIT', 'The Stellar mint fee exceeds the relay limit.', 503);
     signed.sign(signer);
     return { transactionHash: Buffer.from(signed.hash()).toString('hex'), expiresAt,
       preparedLedger: simulation.latestLedger, signedTransaction: signed.toXDR() };

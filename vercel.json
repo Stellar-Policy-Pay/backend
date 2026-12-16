@@ -3,6 +3,9 @@
   "framework": null,
   "buildCommand": "",
   "functions": {
+    "api/gateway.ts": {
+      "maxDuration": 60
+    },
     "api/reconcile.ts": {
       "maxDuration": 60,
       "experimentalTriggers": [{ "type": "queue/v2beta", "topic": "stellar-payments" }]

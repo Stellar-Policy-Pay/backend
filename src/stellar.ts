@@ -31,6 +31,7 @@ interface Options {
   wasmHash: string;
   vaultV2WasmHash?: string;
   sponsorSecret?: string;
+  sponsorFeeLimit?: bigint;
   now?: () => number;
 }
 
@@ -96,6 +97,7 @@ export function createStellar(options: Options, client?: StellarRpc): Stellar {
   const signer = Keypair.fromSecret(executorSecret);
   const executor = signer.publicKey();
   const sponsor = options.sponsorSecret ? Keypair.fromSecret(options.sponsorSecret) : undefined;
+  const sponsorFeeLimit = options.sponsorFeeLimit ?? 1_000_000_000n;
   const vaultV2 = options.vaultV2WasmHash ? Buffer.from(options.vaultV2WasmHash.replace(/^0x/, ''), 'hex') : undefined;
   if (!/^(?:0x)?[0-9a-fA-F]{64}$/.test(wasmHash)) throw new Error('SPP_TREASURY_WASM_HASH must be a 32-byte hex hash.');
   const uploaded = Buffer.from(wasmHash.replace(/^0x/, ''), 'hex');
@@ -130,7 +132,7 @@ export function createStellar(options: Options, client?: StellarRpc): Stellar {
   }
 
   function sponsorJournal(tx: Transaction, key: Keypair, maxTime: number, preparedLedger: number): StellarJournal {
-    if (BigInt(tx.fee) > 10_000_000n)
+    if (BigInt(tx.fee) > sponsorFeeLimit)
       throw new AppError('SPONSOR_FEE_LIMIT', 'The Stellar network fee exceeds the sponsorship limit.', 503);
     tx.sign(key);
     return { hash: txHash(tx), signedXdr: tx.toXDR(), maxTime, preparedLedger };

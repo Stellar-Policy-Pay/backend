@@ -47,6 +47,7 @@ export function readConfig(env: NodeJS.ProcessEnv) {
   const wasmHash = variable('SPP_TREASURY_WASM_HASH');
   const sponsorSecret = env.SPP_STELLAR_SPONSOR_SECRET?.trim() || undefined;
   const vaultV2WasmHash = env.SPP_VAULT_V2_WASM_HASH?.trim() || undefined;
+  const sponsorFeeLimit = feeLimit(env.SPP_SPONSOR_FEE_LIMIT_STROOPS, 'SPP_SPONSOR_FEE_LIMIT_STROOPS');
   if (!StrKey.isValidEd25519SecretSeed(executorSecret)) throw new ConfigError('SPP_EXECUTOR_SECRET must be a Stellar secret seed.');
   if (!/^(?:0x)?[a-f0-9]{64}$/i.test(wasmHash)) throw new ConfigError('SPP_TREASURY_WASM_HASH must be a 32-byte hex hash.');
   if (sponsorSecret && (!StrKey.isValidEd25519SecretSeed(sponsorSecret) || sponsorSecret === executorSecret))
@@ -80,7 +81,7 @@ export function readConfig(env: NodeJS.ProcessEnv) {
     mongo: { uri, database, collection },
     stellar: { rpcUrl, publicRpcUrl: publicRpc.href,
       executorSecret, wasmHash: normalizeWasmHash(wasmHash), sponsorSecret,
-      vaultV2WasmHash: vaultV2WasmHash ? normalizeWasmHash(vaultV2WasmHash) : undefined },
+      vaultV2WasmHash: vaultV2WasmHash ? normalizeWasmHash(vaultV2WasmHash) : undefined, sponsorFeeLimit },
     genlayer: { rpcUrl: webUrl('SPP_GENLAYER_RPC_URL', 'https://studio.genlayer.com/api').href, privateKey, contract },
     cctp, telegram, githubWake: readGitHubWakeConfig(env),
     merchant: merchantRecipient ? { recipient: merchantRecipient, facilitatorApiKey } : undefined,
@@ -105,9 +106,17 @@ function bridgeConfig(env: NodeJS.ProcessEnv, rpcUrl: string, executorSecret: st
   if (!!evmKey !== !!rawRpc || (evmKey && !/^0x[0-9a-f]{64}$/i.test(evmKey)))
     throw new ConfigError('Configure a 32-byte SPP_CCTP_EVM_RELAYER_KEY and SPP_CCTP_EVM_RPC_URLS together.');
   const evm = rawRpc ? parseEvmRpc(rawRpc, evmKey as Hex) : [];
-  const relayer: CctpRelayerSettings = { ...(stellarSecret ? { stellar: { rpcUrl, secret: stellarSecret } } : {}),
+  const mintFeeLimit = feeLimit(env.SPP_CCTP_STELLAR_MINT_FEE_LIMIT_STROOPS, 'SPP_CCTP_STELLAR_MINT_FEE_LIMIT_STROOPS');
+  const relayer: CctpRelayerSettings = { ...(stellarSecret ? { stellar: { rpcUrl, secret: stellarSecret, feeLimit: mintFeeLimit } } : {}),
     evm, solana: solanaConfig(env), aptos: aptosConfig(env), starknet: starknetConfig(env) };
   return { relayer, directions };
+}
+
+function feeLimit(raw: string | undefined, name: string): bigint {
+  const value = raw?.trim();
+  if (!value) return 1_000_000_000n;
+  if (!/^[1-9]\d{0,14}$/.test(value)) throw new ConfigError(`${name} must be a positive integer in stroops.`);
+  return BigInt(value);
 }
 
 function starknetConfig(env: NodeJS.ProcessEnv): CctpRelayerSettings['starknet'] {
