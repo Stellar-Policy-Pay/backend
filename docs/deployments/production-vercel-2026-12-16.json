@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "verifiedAt": "2026-12-16T06:00:00Z",
+  "verifiedAt": "2026-12-16T06:03:18Z",
   "environment": "production",
   "vercel": {
     "scope": "gen-daves-projects",
@@ -14,9 +14,10 @@
     "api": {
       "url": "https://stellar-policy-pay-api.vercel.app",
       "healthUrl": "https://stellar-policy-pay-api.vercel.app/healthz",
-      "deploymentUrl": "https://stellar-policy-pay-6i55fc39d-gen-daves-projects.vercel.app",
-      "runtimeCommit": "9cf60b5",
-      "latestRepoCommit": "9cf60b5",
+      "deploymentId": "dpl_3iywq9MVrxGm2S2RD2k8b5GVW2rW",
+      "deploymentUrl": "https://stellar-policy-pay-4ku9b7vb9-gen-daves-projects.vercel.app",
+      "runtimeCommit": "d405572",
+      "latestRepoCommit": "d405572",
       "gatewayMaxDurationSeconds": 60
     }
   },
@@ -29,13 +30,13 @@
       "frontend": "https://github.com/Stellar-Policy-Pay/frontend"
     },
     "backendChecks": {
-      "runId": 49700730462,
-      "commit": "395f288",
+      "runId": 49729869554,
+      "commit": "d405572",
       "conclusion": "success"
     },
     "frontendChecks": {
-      "runId": 49699047694,
-      "commit": "c73a8a4",
+      "runId": 49724745593,
+      "commit": "34adbf2",
       "conclusion": "success"
     },
     "reconcileWorkflows": [
@@ -218,6 +219,16 @@
     "stellarSponsor": "GCUUJNWXPDP2VGFQRHLG32YNI44GEALGATLQLH7ZDHKMQGCIS7RMFSJN",
     "stellarSponsorXlm": "9999.8950167"
   },
+  "externalRecipientChecks": {
+    "spotifyRecipient": "GDHEBL6LBVF3CNXOQQ6HA3EUGXWPVOJRDXRE2HW7VNPCW6NYNFCBTQPF",
+    "network": "stellar:testnet",
+    "accountCreated": true,
+    "friendbotTransactionHash": "520aeb0d6ad7cdd339081ecd8da7cbf910f7fa6a901feb55d3384cf8b9d472dc",
+    "xlmBalance": "10000.0000000",
+    "circleUsdcTrustline": false,
+    "requiredUsdcIssuer": "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5",
+    "livePreflightResult": "RECIPIENT_TRUSTLINE_MISSING"
+  },
   "verification": {
     "health": "ready",
     "config": "Telegram bot username, CCTP bridge, and x402 capabilities enabled",
@@ -226,11 +237,12 @@
     "cctpWithdrawal": "Stellar vault bridge_withdraw, Circle standard attestation, Base Sepolia receiveMessage mint, and a 0.1 USDC token credit verified live",
     "backendTests": { "tests": 198, "passed": 197, "skipped": 1, "result": "passing" },
     "frontendTests": { "unitTests": 54, "result": "passing" },
-    "e2e": { "tests": 19, "result": "workspace, bridge, docs, and landing flows passing locally" },
+    "e2e": { "tests": 16, "result": "workspace, bridge, docs, and landing flows passing against production" },
     "mcp": { "tools": 11, "resources": 6, "resourceTemplates": 1, "prompts": 4, "verification": "passing" }
   },
   "manualLimitations": [
     "CCTP routes other than Base Sepolia <-> Stellar Testnet remain disabled until each is verified live.",
-    "Circle Sandbox rejected both Stellar-Sui directions; Sui support remains unavailable."
+    "Circle Sandbox rejected both Stellar-Sui directions; Sui support remains unavailable.",
+    "The supplied Spotify recipient account exists but must add a Circle Testnet USDC trustline before a payment can settle."
   ]
 }
