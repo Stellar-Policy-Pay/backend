@@ -198,7 +198,7 @@ export const pending = (status: PaymentStatus) => PENDING_STATUS.has(status);
 export const unresolved = (payment: Payment) => pending(payment.status) || !!payment.registration || !!payment.evaluation || !!payment.settlement;
 export const policyKey = (p: Pick<Payment, 'vaultId' | 'policyVersion'>) => `${p.vaultId}:${p.vaultId}:${p.policyVersion}`;
 
-export function paymentView(payment: Payment, showReason = false) {
+export function paymentView(payment: Payment, showReason = true) {
   const { id, vaultId, recipient, amountUnits, service, purpose, policyVersion, status, decision, genlayerHash, transactionHash, reason } = payment;
   return {
     id, vaultId, treasuryId: vaultId, agentId: vaultId, recipient, amount: displayAmount(amountUnits), amountUnits,

@@ -21,4 +21,5 @@ jobs:
       - run: npm run typecheck
       - run: npm run test:coverage
       - run: npm run build
+      - run: npm run mcp:verify
       - run: npm audit --omit=dev --audit-level=high

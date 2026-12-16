@@ -5,6 +5,7 @@ export type { StellarJournal } from './domain.js';
 export interface Settlement {
   readonly executor: string;
   snapshot(vaultId: string): Promise<VaultSnapshot>;
+  assertRecipientReady?(recipient: string): Promise<void>;
   preparePayment(payment: Payment): Promise<StellarJournal>;
   send(journal: StellarJournal): Promise<void>;
   inspectPayment(payment: Payment, journal: StellarJournal): Promise<'missing' | 'failed' | 'settled' | 'verification_failed'>;
@@ -43,6 +44,7 @@ export interface OwnerPreparation {
 export interface OwnerChain {
   readonly config: StellarConfig;
   snapshot(vaultId: string): Promise<VaultSnapshot>;
+  assertRecipientReady?(recipient: string): Promise<void>;
   prepareOwner(owner: string, intent: OwnerIntent): Promise<OwnerPreparation>;
   validateOwnerSignature(owner: string, preparation: OwnerPreparation, signedXdr: string): StellarJournal;
   signSponsoredOwner?(owner: string, preparation: OwnerPreparation, signedAuthEntry: string): Promise<StellarJournal>;

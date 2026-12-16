@@ -1,21 +1,22 @@
 {
   "schemaVersion": 1,
-  "verifiedAt": "2026-12-16T02:30:00Z",
+  "verifiedAt": "2026-12-16T06:00:00Z",
   "environment": "production",
   "vercel": {
     "scope": "gen-daves-projects",
     "frontend": {
       "url": "https://stellar-policy-pay.vercel.app",
-      "deploymentId": "dpl_EX7Ptapy1Vxo7HiDPG3xTbx17s71",
-      "runtimeCommit": "6a2edb1",
-      "latestRepoCommit": "c73a8a4"
+      "deploymentId": "dpl_Fja5WtdBkdF1SPf7gYb8fnW49xz2",
+      "deploymentUrl": "https://stellar-policy-p8vi6ghee-gen-daves-projects.vercel.app",
+      "runtimeCommit": "pending-push",
+      "latestRepoCommit": "pending-push"
     },
     "api": {
       "url": "https://stellar-policy-pay-api.vercel.app",
       "healthUrl": "https://stellar-policy-pay-api.vercel.app/healthz",
-      "deploymentId": "dpl_5DtiVNwW2ui7Qpogmmb2YsZ32f86",
-      "runtimeCommit": "7d57f5f",
-      "latestRepoCommit": "395f288",
+      "deploymentUrl": "https://stellar-policy-pay-6i55fc39d-gen-daves-projects.vercel.app",
+      "runtimeCommit": "pending-push",
+      "latestRepoCommit": "pending-push",
       "gatewayMaxDurationSeconds": 60
     }
   },
@@ -110,9 +111,9 @@
   },
   "cctp": {
     "registryVersion": 1,
-    "enabledDirections": ["6-27"],
-    "disabledDirections": ["27-6"],
-    "source": {
+    "enabledDirections": ["6-27", "27-6"],
+    "disabledDirections": [],
+      "source": {
       "family": "evm",
       "network": "Base Sepolia",
       "chainId": 84532,
@@ -156,6 +157,42 @@
         "contractEvents": 1
       },
       "vaultBalanceAfter": "0.1"
+    },
+    "liveWithdrawal": {
+      "transferId": "0x1b80563b49a67c7962e963df34589fc7b44839eec3b2ef5e4c7ba0fbac8a8ff7",
+      "vaultId": "CCYB5EHNKDLW4HYCTBDPQXNA3I4XHWVYMPME6B2EI6YNYQ5DVYUFLTZI",
+      "amount": "0.1",
+      "amountUnits": "100000",
+      "quote": {
+        "sourceDomain": 27,
+        "destinationDomain": 6,
+        "maxFeeUnits": "0",
+        "netAmountUnits": "100000",
+        "finalityThreshold": 2000
+      },
+      "destinationAddress": "0x3610a353F24A5f6c48Ba8e2B86b594711f77726b",
+      "stellarBurn": {
+        "transactionHash": "e7cb8f512318b4cfe79397f9272bd3c1c1c712ebc85af21c93f2c4d2e7f82f66",
+        "ledger": 6274565,
+        "successful": true,
+        "sourceAccount": "GCUUJNWXPDP2VGFQRHLG32YNI44GEALGATLQLH7ZDHKMQGCIS7RMFSJN",
+        "event": "bridge_withdraw"
+      },
+      "circleAttestation": {
+        "status": "complete",
+        "cctpVersion": 2,
+        "messageBytes": 994,
+        "attestationBytes": 262
+      },
+      "baseMint": {
+        "transactionHash": "0x727e8902cc46f9c2316a490d073ca4d30323381c512cc15eed99803399acd72e",
+        "blockNumber": 72373189,
+        "status": "ok",
+        "method": "receiveMessage",
+        "tokenTransferValueUnits": "100000"
+      },
+      "vaultBalanceAfter": "0",
+      "recipientUsdcBalanceUnitsAfter": "20000000"
     }
   },
   "telegram": {
@@ -176,7 +213,7 @@
       "role": "CCTP source and destination relayer",
       "funded": true,
       "ethBalanceWeiAtBlock72324752": "9998982550383552",
-      "usdcBalanceUnitsAtBlock72324752": "19900000"
+      "usdcBalanceUnitsAtBlock72373189": "20000000"
     },
     "stellarSponsor": "GCUUJNWXPDP2VGFQRHLG32YNI44GEALGATLQLH7ZDHKMQGCIS7RMFSJN",
     "stellarSponsorXlm": "9999.8950167"
@@ -186,13 +223,14 @@
     "config": "Telegram bot username, CCTP bridge, and x402 capabilities enabled",
     "passkeyVaultSetup": "browser passkey registration, sponsored smart-account deployment, setup preparation, WebAuthn signing, broadcast, and on-chain confirmation",
     "cctpDeposit": "Base Sepolia USDC approval and burn, Circle standard attestation, Stellar mint_and_forward, and vault balance increase all verified live",
-    "backendTests": { "tests": 198, "passed": 197, "skipped": 1, "result": "passing; two hosted timing tests pass in isolation under load" },
+    "cctpWithdrawal": "Stellar vault bridge_withdraw, Circle standard attestation, Base Sepolia receiveMessage mint, and a 0.1 USDC token credit verified live",
+    "backendTests": { "tests": 198, "passed": 197, "skipped": 1, "result": "passing" },
     "frontendTests": { "unitTests": 54, "result": "passing" },
-    "e2e": { "tests": 16, "result": "updated transient-503 recovery assertion; verified locally" }
+    "e2e": { "tests": 19, "result": "workspace, bridge, docs, and landing flows passing locally" },
+    "mcp": { "tools": 11, "resources": 6, "resourceTemplates": 1, "prompts": 4, "verification": "passing" }
   },
   "manualLimitations": [
-    "The reverse Stellar to Base Sepolia direction (27-6) remains disabled until a live withdrawal is verified.",
-    "All CCTP routes except Base Sepolia to Stellar Testnet remain disabled in SPP_CCTP_VERIFIED_DIRECTIONS.",
+    "CCTP routes other than Base Sepolia <-> Stellar Testnet remain disabled until each is verified live.",
     "Circle Sandbox rejected both Stellar-Sui directions; Sui support remains unavailable."
   ]
 }

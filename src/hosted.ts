@@ -6,6 +6,7 @@ import { createGitHubWake } from './github-wake.js';
 import { createReconciliation } from './reconciliation.js';
 import { createStellar } from './stellar.js';
 import { MongoStore } from './store.js';
+import { registerTelegramCommands } from './telegram.js';
 
 const topic = 'stellar-payments';
 const report = (reference: string, code: string) => console.error(JSON.stringify({ reference, code }));
@@ -16,6 +17,8 @@ export async function wakeWorker() {
 
 async function connect() {
   const config = readConfig(process.env);
+  if (config.telegram?.token)
+    void registerTelegramCommands(config.telegram.token).catch(() => report('telegram', 'TELEGRAM_COMMANDS_FAILED'));
   const stellar = createStellar(config.stellar);
   const governance = createGovernance(config.genlayer);
   const store = new MongoStore(config.mongo.uri, config.mongo.database, config.mongo.collection);
@@ -33,11 +36,14 @@ async function connect() {
     if (dispatched.status === 'rejected') report('wake', 'GITHUB_ACTIONS_WAKE_FAILED');
     if (queued.status === 'rejected' && dispatched.status === 'rejected') throw new Error('Neither worker wake was accepted.');
   } : wakeWorker;
-  const wakeTelegram = config.githubWake ? createGitHubWake(config.githubWake, { coalesce: false })
-    : config.telegram?.token ? wakeWorker : undefined;
+  // Prefer the Vercel queue so a missing GitHub workflow token cannot drop bot
+  // replies. Fall back to the GitHub dispatcher only when the backend has no
+  // bot token of its own.
+  const wakeTelegram = config.telegram?.token ? wakeWorker
+    : config.githubWake ? createGitHubWake(config.githubWake, { coalesce: false }) : undefined;
   const app = createApp({ ...runtime, store, stellar, appOrigin: config.appOrigin, frontendProxyToken: config.frontendProxyToken,
     report, wakeWorker: wake,
-    telegram: wakeTelegram ? runtime.telegram : undefined, wakeTelegram });
+    telegram: config.telegram ? runtime.telegram : undefined, wakeTelegram });
   return { app, reconcile: runtime.reconcile };
 }
 

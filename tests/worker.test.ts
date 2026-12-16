@@ -147,7 +147,7 @@ test.each(['rejected', 'needs_information'])('a finalized %s decision cannot tri
   await f.drain();
   const view = await f.view(payment);
   expect(view).toMatchObject({ status: verdict, decision: verdict });
-  expect(view).not.toHaveProperty('reason');
+  expect(view).toMatchObject({ reason: 'Matches the mandate.' });
   expect(view.transactionHash).toBeUndefined();
   expect(f.submitted).toHaveLength(0);
 });

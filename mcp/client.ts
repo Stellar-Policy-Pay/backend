@@ -1,5 +1,8 @@
 import { paymentRequestSchema } from "../src/payments.js";
-import { paymentOutput } from "./schemas.js";
+import { z } from "zod";
+import { amountSchema, recipientAddress } from "../src/domain.js";
+import { ERROR_HELP, explainError } from "../src/errors.js";
+import { paymentOutput, profileOutput, statsOutput, preflightOutput, configOutput } from "./schemas.js";
 
 export class AgentPayClientError extends Error {
   constructor(public readonly code: string, message: string, public readonly httpStatus?: number) {
@@ -53,20 +56,8 @@ async function boundedJson(response: Response): Promise<unknown> {
 function failure(response: Response, payload: unknown): AgentPayClientError {
   const candidate = payload && typeof payload === "object" && "error" in payload ? (payload as {error?: {code?: unknown}}).error?.code : undefined;
   const code = typeof candidate === "string" && /^[A-Z_]{2,60}$/.test(candidate) ? candidate : "REQUEST_FAILED";
-  const byCode: Record<string, string> = {
-    RECIPIENT_NOT_ALLOWED: "Ask the owner to confirm an approved recipient before retrying.",
-    INSUFFICIENT_BALANCE: "The treasury has insufficient available funds after pending commitments. Ask the owner to review funding.",
-    PAYMENT_LIMIT: "The amount exceeds the agent's per-payment limit. Ask the owner to review the purchase amount.",
-    WEEKLY_BUDGET: "The request exceeds remaining weekly authority. Ask the owner to review the budget.",
-    TOTAL_BUDGET: "The request exceeds remaining lifetime authority after pending commitments. Ask the owner to review the mandate.",
-    IDEMPOTENCY_CONFLICT: "This key is bound to another request. Retrieve that request and preserve its exact original payload and key; do not create a new key to guess whether it paid.",
-    POLICY_EXPIRED: "The agent mandate has expired. Ask the owner to renew authority before making a new purchase.",
-    TREASURY_PAUSED: "The owner paused this treasury. Do not request or execute new spending until the owner resumes authority.",
-    AGENT_REVOKED: "The owner revoked this agent. A new credential alone cannot restore its spending authority.",
-    POLICY_CHANGED: "Spending authority changed while the request was being checked. Ask the owner to review it before retrying the original request.",
-    REQUEST_CAPACITY: "The bounded request ledger is full. Ask the operator to restore capacity; creating more keys cannot recover a purchase.",
-  };
-  if (byCode[code]) return new AgentPayClientError(code, byCode[code], response.status);
+  const help = ERROR_HELP[code];
+  if (help) return new AgentPayClientError(code, `${help.meaning} ${help.recovery}`, response.status);
   const messages: Record<number, string> = {
     401: "Agent credential is invalid, expired, or revoked.",
     403: "The agent does not have authority for this action.",
@@ -139,4 +130,26 @@ export class AgentPayClient {
     if (!Array.isArray(data)) throw new AgentPayClientError("INVALID_RESPONSE", "AgentPay returned an invalid response.");
     return data.slice(0, limit).map(paymentResult);
   }
+  async profile() {
+    return profileOutput.parse(await this.call("/api/v1/profile"));
+  }
+  async policy() {
+    return (await this.profile()).policy;
+  }
+  async stats() {
+    return statsOutput.parse(await this.call("/api/v1/stats"));
+  }
+  async preflight(input: unknown) {
+    const parsed = preflightSchema.safeParse(input);
+    if (!parsed.success) throw new AgentPayClientError("INVALID_REQUEST", "Provide a Stellar recipient and a positive USDC amount with at most seven decimals.");
+    return preflightOutput.parse(await this.call("/api/v1/payments/preflight", parsed.data));
+  }
+  async config() {
+    return configOutput.parse(await this.call("/api/config"));
+  }
+  explainError(code: string) {
+    return explainError(code);
+  }
 }
+
+const preflightSchema = z.strictObject({ recipient: recipientAddress, amount: amountSchema });

@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import {
   AppError, NETWORK, USDC_CONTRACT, amountSchema, amountUnits, displayAmount, hash32, hashText, parse, paymentView, pending,
-  recipientAddress, samePolicy, secret, wellFormedText, type Payment, type Vault, type VaultSnapshot,
+  recipientAddress, samePolicy, secret, wellFormedText, type Payment, type Policy, type Vault, type VaultSnapshot,
 } from './domain.js';
 import type { Settlement } from './stellar-port.js';
 import { assertStorageCapacity, prune, type AtomicStore, type State } from './store.js';
@@ -88,6 +88,22 @@ function mayHaveSettled(payment: Payment) {
   return payment.status === 'settled' || payment.status === 'verification_failed';
 }
 
+const preflightSchema = z.strictObject({ recipient: recipientAddress, amount: amountSchema });
+
+function policyView(policy: Policy, version: number) {
+  return {
+    version,
+    mandate: policy.mandate,
+    mandateHash: policy.mandateHash,
+    perPayment: displayAmount(policy.perPaymentUnits),
+    ...(policy.dailyUnits ? { daily: displayAmount(policy.dailyUnits) } : {}),
+    weekly: displayAmount(policy.weeklyUnits),
+    lifetime: displayAmount(policy.lifetimeUnits),
+    validUntil: new Date(policy.validUntil * 1000).toISOString(),
+    recipients: policy.recipients,
+  };
+}
+
 export class Payments {
   constructor(private readonly store: AtomicStore, private readonly stellar: Settlement, private readonly now = Date.now) {}
 
@@ -118,6 +134,101 @@ export class Payments {
     const payment = state.payments.find(entry => entry.id === id && entry.vaultId === vault.id);
     if (!payment) throw new AppError('PAYMENT_NOT_FOUND', 'This payment request was not found.', 404);
     return paymentView(payment);
+  }
+
+  async profile(apiKey: string) {
+    const state = await this.store.read();
+    const vault = agentVault(state, apiKeyDigest(apiKey));
+    const snapshot = await this.stellar.snapshot(vault.id);
+    assertVaultIdentity(vault, snapshot);
+    return {
+      vaultId: vault.id,
+      treasuryId: vault.id,
+      agentId: vault.id,
+      name: vault.name,
+      status: vault.status ?? (snapshot.paused ? 'paused' : snapshot.active ? 'active' : 'revoked'),
+      executor: snapshot.executor,
+      token: snapshot.token,
+      balance: displayAmount(snapshot.balance),
+      ...(snapshot.dailySpent === undefined ? {} : { dailySpent: displayAmount(snapshot.dailySpent) }),
+      weeklySpent: displayAmount(snapshot.weeklySpent),
+      totalSpent: displayAmount(snapshot.totalSpent),
+      policy: policyView(vault.policy, snapshot.policyVersion),
+      synchronized: snapshot.policyVersion === vault.policyVersion && samePolicy(vault.policy, snapshot.policy),
+    };
+  }
+
+  async stats(apiKey: string) {
+    const state = await this.store.read();
+    const vault = agentVault(state, apiKeyDigest(apiKey));
+    const payments = state.payments.filter(payment => payment.vaultId === vault.id);
+    const byStatus: Record<string, number> = {};
+    let settledUnits = 0n;
+    let settled = 0;
+    let last30Requests = 0;
+    let last30Units = 0n;
+    const cutoff = this.now() - 30 * 24 * 60 * 60 * 1000;
+    for (const payment of payments) {
+      byStatus[payment.status] = (byStatus[payment.status] ?? 0) + 1;
+      if (payment.status === 'settled') {
+        settled++;
+        settledUnits += BigInt(payment.amountUnits);
+        if (payment.createdAt >= cutoff) last30Units += BigInt(payment.amountUnits);
+      }
+      if (payment.createdAt >= cutoff) last30Requests++;
+    }
+    const terminal = payments.filter(payment => ['settled', 'rejected', 'failed', 'verification_failed', 'expired'].includes(payment.status)).length;
+    return {
+      vaultId: vault.id,
+      totalRequests: payments.length,
+      byStatus,
+      settledCount: settled,
+      settledVolume: displayAmount(String(settledUnits)),
+      averageSettled: settled ? displayAmount(String(settledUnits / BigInt(settled))) : '0',
+      successRate: terminal ? Math.round((settled / terminal) * 1000) / 10 : 0,
+      last30Days: { requests: last30Requests, settledVolume: displayAmount(String(last30Units)) },
+      latestRequestAt: payments.length ? new Date(Math.max(...payments.map(payment => payment.createdAt))).toISOString() : undefined,
+    };
+  }
+
+  async preflight(apiKey: string, input: unknown) {
+    const { recipient, amount } = parse(preflightSchema, input);
+    const state = await this.store.read();
+    const vault = agentVault(state, apiKeyDigest(apiKey));
+    const snapshot = await this.stellar.snapshot(vault.id);
+    assertPaymentAuthority(vault, snapshot, this.stellar.executor, this.now());
+    const units = BigInt(amountUnits(amount));
+    const issues: Array<{ code: string; message: string }> = [];
+    const allowlisted = snapshot.policy.recipients.includes(recipient);
+    if (!allowlisted) issues.push({ code: 'RECIPIENT_DENIED', message: 'The recipient is outside the mandate allowlist.' });
+    if (units > BigInt(snapshot.policy.perPaymentUnits))
+      issues.push({ code: 'PAYMENT_LIMIT', message: 'The amount exceeds the per-payment limit.' });
+    if (snapshot.policy.dailyUnits && snapshot.dailySpent !== undefined && units + BigInt(snapshot.dailySpent) > BigInt(snapshot.policy.dailyUnits))
+      issues.push({ code: 'DAILY_BUDGET', message: 'The available daily budget is too low.' });
+    if (units + BigInt(snapshot.weeklySpent) > BigInt(snapshot.policy.weeklyUnits))
+      issues.push({ code: 'WEEKLY_BUDGET', message: 'The available weekly budget is too low.' });
+    if (units + BigInt(snapshot.totalSpent) > BigInt(snapshot.policy.lifetimeUnits))
+      issues.push({ code: 'LIFETIME_BUDGET', message: 'The available lifetime budget is too low.' });
+    if (units > BigInt(snapshot.balance))
+      issues.push({ code: 'INSUFFICIENT_FUNDS', message: 'The available vault USDC balance is too low.' });
+    try { await this.stellar.assertRecipientReady?.(recipient); }
+    catch (error) {
+      if (error instanceof AppError) issues.push({ code: error.code, message: error.message });
+      else throw error;
+    }
+    const perPaymentRemaining = BigInt(snapshot.policy.perPaymentUnits) > units ? BigInt(snapshot.policy.perPaymentUnits) - units : 0n;
+    return {
+      ready: issues.length === 0,
+      recipient,
+      amount,
+      amountUnits: units.toString(),
+      allowlisted,
+      recipientReady: !issues.some(issue => issue.code.startsWith('RECIPIENT_')),
+      balance: displayAmount(snapshot.balance),
+      perPaymentRemaining: displayAmount(perPaymentRemaining.toString()),
+      policyVersion: snapshot.policyVersion,
+      issues,
+    };
   }
 
   async createX402(apiKey: string, input: unknown) {
@@ -184,6 +295,7 @@ export class Payments {
 
     const seenSettlements = new Set(state.payments.filter(p => p.vaultId === vault.id && mayHaveSettled(p)).map(p => p.id));
     const snapshot = await this.stellar.snapshot(vault.id);
+    await this.stellar.assertRecipientReady?.(recipient);
     const saved = await this.store.update(current => {
       const active = agentVault(current, keyDigest);
       const replay = findDuplicate(current);

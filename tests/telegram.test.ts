@@ -48,6 +48,7 @@ test('pairing produces fresh links after consumption, expiration, or webhook sec
   await expect(telegram.pair('owner-1', { code: first })).resolves.toEqual({ linked: true });
   const second = await start(2);
   expect(second).not.toBe(first);
+  await telegram.unlink('owner-1');
   now += 5 * 60_000;
   const third = await start(3);
   expect(third).not.toBe(second);

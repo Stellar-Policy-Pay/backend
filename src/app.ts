@@ -109,6 +109,9 @@ export function createApp({ store, stellar, appOrigin, frontendProxyToken, now =
       if (pathname.startsWith('/api/v1/')) {
         const key = bearer(request);
         await rateLimit(store, 'agent-vault', await payments.agentScope(key), 120, now());
+        if (method === 'GET' && pathname === '/api/v1/profile') return ok(await payments.profile(key));
+        if (method === 'GET' && pathname === '/api/v1/stats') return ok(await payments.stats(key));
+        if (method === 'POST' && pathname === '/api/v1/payments/preflight') return ok(await payments.preflight(key, await readJson(request)));
         if (pathname === '/api/v1/x402/authorizations' && method === 'POST' && stellar.prepareX402) {
           const payment = await payments.createX402(key, await readJson(request));
           if (pending(payment.status)) await wakeWorker?.();

@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "stellar-policy-pay": {
+      "command": "node",
+      "args": ["/absolute/path/to/backend/dist/mcp/server.js"],
+      "env": {
+        "AGENTPAY_BASE_URL": "https://stellar-policy-pay-api.vercel.app",
+        "AGENTPAY_API_KEY": "<vault-scoped spp_ key>"
+      }
+    }
+  }
+}

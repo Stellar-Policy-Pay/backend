@@ -23,7 +23,7 @@ On Vercel, set the same high-entropy token in the frontend's `BACKEND_PROXY_TOKE
 
 Destination relayers are available for Stellar Testnet, EVM testnets, Solana Devnet, Aptos Testnet, and Starknet Sepolia. `SPP_CCTP_EVM_RPC_URLS` maps Circle domains to EVM RPC URLs. Solana uses an existing Circle USDC token account and the configured Circle fee recipient. Aptos requires a funded Ed25519 relayer. Starknet requires its SDK, a funded Cairo 1 account, and a Sepolia RPC. Set `SPP_CCTP_STARKNET_MAX_FEE_FRI` to override the default cap of 1 STRK per mint. Sponsored Stellar actions and CCTP mints default to a 100 XLM fee cap; override them with `SPP_SPONSOR_FEE_LIMIT_STROOPS` and `SPP_CCTP_STELLAR_MINT_FEE_LIMIT_STROOPS`. [Example environment](.env.example)
 
-The workspace can send deposits directly from EVM wallets. Solana, Aptos, and Starknet deposits use a prepared transaction handoff to the source wallet. In `SPP_CCTP_VERIFIED_DIRECTIONS`, list verified pairs as comma-separated `sourceDomain-destinationDomain` entries. Production currently enables only Base Sepolia (domain 6) to Stellar Testnet (domain 27), verified with a live 0.1 USDC deposit: Base burn `0x0ac068fb5e7273c7ba5fc13d35caf8f39597ac475feb00e4f83c6ad2c9344b82`, Circle standard attestation complete, and Stellar `mint_and_forward` `ef6b6a246a64613b3dc6364a2e29b2e4667dfd11b33133e7ea4fa0465ffe4dfe` in ledger 6272146. The reverse 27-6 direction and every other route remain disabled until each is verified live. Circle Sandbox rejected both Stellar–Sui directions, so Sui remains disabled. [Circle domain list](https://developers.circle.com/cctp/concepts/supported-chains-and-domains)
+The workspace can send deposits directly from EVM wallets. Solana, Aptos, and Starknet deposits use a prepared transaction handoff to the source wallet. In `SPP_CCTP_VERIFIED_DIRECTIONS`, list verified pairs as comma-separated `sourceDomain-destinationDomain` entries. Production enables both Base Sepolia (domain 6) to Stellar Testnet (domain 27) and the reverse 27-6 direction. The deposit was verified with a live 0.1 USDC transfer: Base burn `0x0ac068fb5e7273c7ba5fc13d35caf8f39597ac475feb00e4f83c6ad2c9344b82`, Circle standard attestation complete, and Stellar `mint_and_forward` `ef6b6a246a64613b3dc6364a2e29b2e4667dfd11b33133e7ea4fa0465ffe4dfe` in ledger 6272146. The reverse route was verified with a passkey-signed Stellar burn `e7cb8f512318b4cfe79397f9272bd3c1c1c712ebc85af21c93f2c4d2e7f82f66` in ledger 6274565 and Base Sepolia `receiveMessage` mint `0x727e8902cc46f9c2316a490d073ca4d30323381c512cc15eed99803399acd72e` at block 72373189. Every other route remains disabled until each is verified live. Circle Sandbox rejected both Stellar–Sui directions, so Sui remains disabled. [Circle domain list](https://developers.circle.com/cctp/concepts/supported-chains-and-domains)
 
 For the Telegram bot, configure `SPP_TELEGRAM_BOT_USERNAME`, `SPP_TELEGRAM_WEBHOOK_SECRET`, and the GitHub dispatch settings on the Vercel backend. Configure GitHub Actions with the same database, username, and webhook secret. Add the BotFather token as the `SPP_TELEGRAM_BOT_TOKEN` Actions secret. Register Telegram's webhook at the backend's `/api/telegram/webhook` URL with the matching webhook secret. The receiver saves each private update by its Telegram ID before dispatching the workflow. The workflow replies to `/start`, `/vault`, and `/activity`, then exits when its work is done. A local worker can process replies when its environment includes the bot token. [Workflow configuration](.github/workflows/reconcile.yml)
 
@@ -125,6 +125,9 @@ curl --fail-with-body -sS "$SPP_BASE_URL/api/v1/payments/$SPP_PAYMENT_ID" \
 | `POST /api/v1/payments` | `202` with the request ID and current state. Use a positive decimal string for `amount`, with up to seven fractional digits. |
 | `GET /api/v1/payments/:id` | `200` with the request, verdict, and available transaction references. IDs use lowercase `0x`-prefixed 32-byte hex. |
 | `GET /api/v1/payments` | `200` with retained requests for this vault, newest first. Pass `?limit=20` for a smaller result. The optional limit accepts 1–100. |
+| `GET /api/v1/profile` | `200` with the vault identity, balance, policy summary, synchronization state, and spend totals. |
+| `GET /api/v1/stats` | `200` with request counts by status, settled volume, success rate, and 30-day activity. |
+| `POST /api/v1/payments/preflight` | Dry run that checks allowlisting, recipient readiness, budgets, and balance without creating a request. |
 | `GET /api/config` | Public Stellar network, token contract, issuer, and executor address. |
 
 Success responses use `{ "success": true, "data": ... }`. Errors use `{ "success": false, "error": { "code": "...", "message": "..." } }`. The owning wallet can read the reasoning in the workspace. [Request schema and error paths](src/payments.ts) · [Payment response fields](src/domain.ts)
@@ -150,11 +153,19 @@ In a clone of this repository, run `npm ci` and `npm run build`. Configure the M
 
 | MCP tool | Inputs and behavior |
 | --- | --- |
+| `agentpay_get_config` | Reads the public Testnet network and feature flags |
+| `agentpay_get_vault` | Reads vault identity, balance, spend totals, and synchronization state |
+| `agentpay_get_policy` | Reads the authoritative mandate, limits, expiry, and allowlist |
+| `agentpay_list_recipients` | Lists allowlisted Stellar recipients |
+| `agentpay_get_stats` | Reads aggregate request and settlement statistics |
+| `agentpay_check_payment` | Dry-runs allowlisting, recipient readiness, budgets, and balance |
 | `agentpay_request_payment` | Accepts the REST submission fields and returns the request ID |
 | `agentpay_payment_status` | Accepts `{ "id": "0x..." }` and reads that request |
 | `agentpay_payment_history` | Accepts `{ "limit": 20 }` for the latest requests, with a maximum of 100 results |
+| `agentpay_explain_error` | Translates an error code into meaning and recovery steps |
+| `agentpay_get_error_catalog` | Returns the complete documented error catalog |
 
-Each MCP configuration uses a key for its own vault. The MCP process uses the same REST interface and amount and idempotency rules. [MCP tool definitions](mcp/tools.ts)
+The server also exposes resources for config, vault profile, policy, stats, individual payments, errors, and the registered schema, plus prompts for `pay_invoice`, `reconcile_payment`, `review_spending`, and `explain_failure`. Each MCP configuration uses a key for its own vault. The MCP process uses the same REST interface and amount and idempotency rules. Run `npm run mcp:verify` for the protocol-level registration test. [MCP tool definitions](mcp/tools.ts) · [Client setup](mcp/README.md) · [Agent skill](skills/stellar-policy-pay/SKILL.md)
 
 ## Payment statuses and retries
 

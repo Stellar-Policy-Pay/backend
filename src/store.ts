@@ -43,7 +43,7 @@ export interface PasskeyRecord {
 export interface TelegramUpdate {
   id: number;
   chatId: string;
-  command: 'start' | 'vault' | 'activity';
+  command: 'start' | 'help' | 'vault' | 'policy' | 'history' | 'stats' | 'activity';
   completedAt?: number;
   retryAt?: number;
   attempts?: number;

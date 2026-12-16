@@ -8,11 +8,14 @@ import { createReconciliation } from './reconciliation.js';
 import { createHttpServer } from './server.js';
 import { createStellar } from './stellar.js';
 import { MongoStore } from './store.js';
+import { registerTelegramCommands } from './telegram.js';
 
 const report = (reference: string, code: string) => console.error(JSON.stringify({ reference, code }));
 
 async function main() {
   const config = readConfig(process.env);
+  if (config.telegram?.token)
+    void registerTelegramCommands(config.telegram.token).catch(() => report('telegram', 'TELEGRAM_COMMANDS_FAILED'));
   const stellar = createStellar(config.stellar);
   const governance = createGovernance(config.genlayer);
   let store: MongoStore;

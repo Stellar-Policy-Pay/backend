@@ -8,13 +8,32 @@ const pairAge = 5 * 60_000;
 const deliveryLeaseMs = 120_000;
 const retryMs = 15_000;
 const unlinkedMessage = 'Send /start to link this chat to your vault.';
+const commandHelp = [
+  'Stellar Policy Pay commands',
+  '/start — link this chat or show your vault',
+  '/vault — vault balances',
+  '/policy — active spending policy',
+  '/history — recent agent and bridge activity',
+  '/stats — request and settlement statistics',
+  '/activity — recent activity (alias of /history)',
+  '/help — show this command list',
+].join('\n');
+const botCommands = [
+  { command: 'start', description: 'Link this chat or show your vault' },
+  { command: 'vault', description: 'Show vault balances' },
+  { command: 'policy', description: 'Show the active spending policy' },
+  { command: 'history', description: 'Show recent request history' },
+  { command: 'stats', description: 'Show request and settlement statistics' },
+  { command: 'activity', description: 'Show recent activity' },
+  { command: 'help', description: 'Show all commands' },
+] as const;
 const id = z.number().int().positive().max(Number.MAX_SAFE_INTEGER);
 const messageSchema = z.object({
   update_id: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
   message: z.object({ text: z.string().max(4096), chat: z.object({ id, type: z.literal('private') }),
     from: z.object({ id }) }),
 });
-const commandSchema = z.enum(['start', 'vault', 'activity']);
+const commandSchema = z.enum(['start', 'help', 'vault', 'policy', 'history', 'stats', 'activity']);
 
 interface TelegramOptions {
   botName: string;
@@ -23,6 +42,8 @@ interface TelegramOptions {
   send?(chatId: string, text: string, link: string): Promise<void>;
   vaultSummary(owner: string): Promise<string>;
   activity?(owner: string): Promise<string>;
+  policySummary?(owner: string): Promise<string>;
+  statsSummary?(owner: string): Promise<string>;
   report?(reference: string, code: string): void;
 }
 
@@ -100,13 +121,18 @@ export class TelegramBot {
 
   private async reply({ command, chatId }: TelegramUpdate): Promise<{ link: string; text: string; owner?: string }> {
     const link = new URL('/workspace', this.options.appOrigin);
-    if (command === 'start') {
+    const owner = (await this.store.read()).telegramLinks?.find(item => item.chatId === chatId)?.owner;
+    if (command === 'start' && !owner) {
       link.searchParams.set('telegram', await this.start(chatId));
       return { link: link.href, text: 'Sign in to Stellar Policy Pay and connect this chat. Pairing links are valid for up to five minutes.' };
     }
-    const owner = (await this.store.read()).telegramLinks?.find(item => item.chatId === chatId)?.owner;
+    if (command === 'help') return { link: link.href, text: commandHelp, owner };
+    if (command === 'start' && owner)
+      return { link: link.href, text: `This chat is linked to your vault.\n\n${await this.options.vaultSummary(owner)}`, owner };
     const text = !owner ? unlinkedMessage :
-      command === 'activity' && this.options.activity ? await this.options.activity(owner) : await this.options.vaultSummary(owner);
+      command === 'policy' && this.options.policySummary ? await this.options.policySummary(owner) :
+      command === 'stats' && this.options.statsSummary ? await this.options.statsSummary(owner) :
+      (command === 'activity' || command === 'history') && this.options.activity ? await this.options.activity(owner) : await this.options.vaultSummary(owner);
     return { link: link.href, text, owner };
   }
 
@@ -133,6 +159,7 @@ export class TelegramBot {
   async pair(owner: string, body: unknown) {
     const { code } = parse(z.strictObject({ code: opaqueId }), body);
     const digest = hashText(code);
+    let chatId: string | undefined;
     await this.store.update(state => {
       const active = (state.telegramPairs ?? []).filter(pair => pair.expiresAt > this.now());
       const pairing = active.find(item => item.digest === digest);
@@ -140,9 +167,18 @@ export class TelegramBot {
       const links = state.telegramLinks ?? [];
       if (links.some(link => link.chatId === pairing.chatId && link.owner !== owner))
         throw new AppError('TELEGRAM_ALREADY_LINKED', 'Disconnect this chat from its current workspace first.', 409);
+      chatId = pairing.chatId;
       return { ...state, telegramPairs: active.filter(item => item !== pairing),
         telegramLinks: [...links.filter(link => link.owner !== owner), { owner, chatId: pairing.chatId }] };
     });
+    if (chatId && this.options.send) {
+      try {
+        await this.options.send(chatId, `Telegram is linked to Stellar Policy Pay.\n\n${await this.options.vaultSummary(owner)}`,
+          new URL('/workspace', this.options.appOrigin).href);
+      } catch (error) {
+        this.options.report?.('telegram:pair', error instanceof AppError ? error.code : 'TELEGRAM_DELIVERY_PENDING');
+      }
+    }
     return { linked: true };
   }
 
@@ -150,6 +186,30 @@ export class TelegramBot {
     await this.store.update(state => ({ ...state, telegramLinks: (state.telegramLinks ?? []).filter(item => item.owner !== owner) }));
     return { linked: false };
   }
+}
+
+let commandRegistration: { token: string; promise: Promise<void> } | undefined;
+
+export function registerTelegramCommands(token: string, fetcher: typeof fetch = fetch): Promise<void> {
+  if (commandRegistration?.token === token) return commandRegistration.promise;
+  const promise = (async () => {
+    const base = `https://api.telegram.org/bot${token}`;
+    for (const [method, body] of [
+      ['setMyCommands', { commands: botCommands }],
+      ['setChatMenuButton', { menu_button: { type: 'commands' } }],
+    ] as const) {
+      const response = await fetcher(`${base}/${method}`, {
+        method: 'POST', redirect: 'error', signal: AbortSignal.timeout(8_000),
+        headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
+      });
+      const result = await response.json().catch(() => undefined) as { ok?: boolean; description?: string } | undefined;
+      if (!response.ok || result?.ok !== true)
+        throw new AppError('TELEGRAM_COMMANDS_FAILED', `Telegram ${method} failed: ${result?.description ?? 'unexpected response'}`, 503);
+    }
+  })();
+  commandRegistration = { token, promise };
+  promise.catch(() => { if (commandRegistration?.token === token) commandRegistration = undefined; });
+  return promise;
 }
 
 export function telegramSender(token: string, fetcher: typeof fetch = fetch) {

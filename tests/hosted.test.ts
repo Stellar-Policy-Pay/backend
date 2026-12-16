@@ -24,7 +24,7 @@ vi.mock('@vercel/queue', () => ({ send: fixtures.queue,
     return callback;
   },
 }));
-vi.mock('../src/config.js', () => ({ readConfig: fixtures.config }));
+vi.mock('../src/config.js', () => ({ readConfig: fixtures.config, ConfigError: class ConfigError extends Error {} }));
 vi.mock('../src/stellar.js', () => ({ createStellar: () => ({ executor, config: { executor }, snapshot: fixtures.snapshot }) }));
 vi.mock('../src/genlayer.js', () => ({ createGovernance: () => ({}) }));
 vi.mock('../src/server.js', async original => {

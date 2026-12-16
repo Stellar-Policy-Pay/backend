@@ -1,0 +1,9 @@
+[mcp_servers.stellar-policy-pay]
+command = "node"
+args = ["/absolute/path/to/backend/dist/mcp/server.js"]
+startup_timeout_sec = 20
+tool_timeout_sec = 30
+
+[mcp_servers.stellar-policy-pay.env]
+AGENTPAY_BASE_URL = "https://stellar-policy-pay-api.vercel.app"
+AGENTPAY_API_KEY = "<vault-scoped spp_ key>"

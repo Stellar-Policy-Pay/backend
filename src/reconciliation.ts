@@ -43,6 +43,32 @@ export function createReconciliation(store: AtomicStore, stellar: ReturnType<typ
       return [...payments, ...transfers].sort((a, b) => b.createdAt - a.createdAt).slice(0, 5)
         .map(item => item.summary).join('\n') || 'Your vault has no recent activity.';
     },
+    async policySummary(owner) {
+      const vaults = (await store.read()).vaults.filter(vault => vault.owner === owner).slice(0, 5);
+      if (!vaults.length) return 'Open the workspace to create your first vault.';
+      return vaults.map(vault => [
+        `${vault.name} · policy v${vault.policyVersion}`,
+        `${displayAmount(vault.policy.perPaymentUnits)} USDC per payment`,
+        `weekly ${displayAmount(vault.policy.weeklyUnits)} · lifetime ${displayAmount(vault.policy.lifetimeUnits)}`,
+        `${vault.policy.recipients.length} allowed recipient${vault.policy.recipients.length === 1 ? '' : 's'}`,
+        `expires ${new Date(vault.policy.validUntil * 1000).toISOString().slice(0, 10)}`,
+      ].join('\n')).join('\n\n');
+    },
+    async statsSummary(owner) {
+      const state = await store.read();
+      const vaults = new Set(state.vaults.filter(vault => vault.owner === owner).map(vault => vault.id));
+      const payments = state.payments.filter(payment => vaults.has(payment.vaultId));
+      const settled = payments.filter(payment => payment.status === 'settled');
+      const volume = settled.reduce((total, payment) => total + BigInt(payment.amountUnits), 0n);
+      const rejected = payments.filter(payment => payment.status === 'rejected').length;
+      const failed = payments.filter(payment => payment.status === 'failed' || payment.status === 'verification_failed').length;
+      const pending = payments.filter(payment => !['settled', 'rejected', 'failed', 'verification_failed', 'expired'].includes(payment.status)).length;
+      return [
+        `Requests: ${payments.length}`,
+        `Settled: ${settled.length} · ${displayAmount(String(volume))} USDC`,
+        `Pending: ${pending} · rejected: ${rejected} · failed: ${failed}`,
+      ].join('\n');
+    },
   }) : undefined;
   return {
     owners, passkeys, bridge, telegram,

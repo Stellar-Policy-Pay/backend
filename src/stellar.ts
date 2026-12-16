@@ -12,6 +12,7 @@ import { findX402Receipt, receiptContractEvents, scanX402Receipts, verifiesX402R
 
 export { verifiesPayout } from './stellar-xdr.js';
 export const PUBLIC_RPC_URL = 'https://soroban-testnet.stellar.org';
+export const PUBLIC_HORIZON_URL = 'https://horizon-testnet.stellar.org';
 const OWNER_TIME_LIMIT = 300;
 const PAYMENT_TIME_LIMIT = 120;
 const CCTP_MESSENGER = 'CDNG7HXAPBWICI2E3AUBP3YZWZELJLYSB6F5CC7WLDTLTHVM74SLRTHP';
@@ -36,6 +37,30 @@ interface Options {
 }
 
 function txHash(tx: Transaction) { return Buffer.from(tx.hash()).toString('hex'); }
+
+export async function assertRecipientReady(recipient: string, fetcher: typeof fetch = fetch, horizonUrl = PUBLIC_HORIZON_URL) {
+  if (!recipient.startsWith('G')) return;
+  let response: Response;
+  try {
+    response = await fetcher(`${horizonUrl}/accounts/${encodeURIComponent(recipient)}`, {
+      redirect: 'error', signal: AbortSignal.timeout(8_000), headers: { accept: 'application/json' },
+    });
+  } catch {
+    throw new AppError('RECIPIENT_CHECK_UNAVAILABLE', 'Stellar account readiness could not be checked. Retry shortly.', 503);
+  }
+  if (response.status === 404)
+    throw new AppError('RECIPIENT_NOT_FUNDED', `Recipient ${recipient} does not exist on Stellar Testnet. Fund it with testnet XLM and add a Circle USDC trustline before retrying.`, 409);
+  if (!response.ok)
+    throw new AppError('RECIPIENT_CHECK_UNAVAILABLE', 'Stellar account readiness could not be checked. Retry shortly.', 503);
+  let account: { balances?: Array<{ asset_code?: string; asset_issuer?: string; is_authorized?: boolean }> };
+  try { account = await response.json() as typeof account; }
+  catch { throw new AppError('RECIPIENT_CHECK_UNAVAILABLE', 'Stellar returned an invalid account record. Retry shortly.', 503); }
+  const trustline = account.balances?.find(balance => balance.asset_code === 'USDC' && balance.asset_issuer === USDC_ISSUER);
+  if (!trustline)
+    throw new AppError('RECIPIENT_TRUSTLINE_MISSING', `Recipient ${recipient} has no Circle USDC trustline. Add a trustline for USDC issuer ${USDC_ISSUER} before retrying.`, 409);
+  if (trustline.is_authorized === false)
+    throw new AppError('RECIPIENT_NOT_AUTHORIZED', `Recipient ${recipient} is not authorized to hold this USDC asset. Ask the issuer to authorize the trustline.`, 409);
+}
 
 function buildTx(account: Account, operation: xdr.Operation, maxTime: number) {
   return new TransactionBuilder(account, { fee: BASE_FEE, networkPassphrase: NETWORK_PASSPHRASE })
@@ -163,6 +188,7 @@ export function createStellar(options: Options, client?: StellarRpc): Stellar {
   const chain: Stellar = {
     config, executor,
     async snapshot(vaultId) { return decodeSnapshot(await invokeRead(vaultId, 'snapshot')); },
+    assertRecipientReady(recipient) { return assertRecipientReady(recipient); },
     async prepareOwner(owner, intent) {
       const v2 = StrKey.isValidContract(owner);
       if (v2 && (!vaultV2 || !sponsor)) throw new AppError('PASSKEY_UNAVAILABLE', 'Sponsored Stellar vault actions are unavailable.', 503);

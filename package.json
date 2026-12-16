@@ -13,7 +13,9 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:coverage": "vitest run --coverage",
-    "mcp": "node --env-file-if-exists=.env --import tsx mcp/server.ts"
+    "mcp": "node --env-file-if-exists=.env --import tsx mcp/server.ts",
+    "mcp:verify": "node --import tsx mcp/verify.ts",
+    "telegram:commands": "node --env-file-if-exists=.env --import tsx scripts/telegram-commands.ts"
   },
   "dependencies": {
     "@modelcontextprotocol/server": "^2.4.0",
