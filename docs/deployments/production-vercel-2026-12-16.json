@@ -1,0 +1,135 @@
+{
+  "schemaVersion": 1,
+  "verifiedAt": "2026-12-16T02:07:21Z",
+  "environment": "production",
+  "vercel": {
+    "scope": "gen-daves-projects",
+    "frontend": {
+      "url": "https://stellar-policy-pay.vercel.app",
+      "deploymentId": "dpl_EX7Ptapy1Vxo7HiDPG3xTbx17s71",
+      "runtimeCommit": "6a2edb1"
+    },
+    "api": {
+      "url": "https://stellar-policy-pay-api.vercel.app",
+      "healthUrl": "https://stellar-policy-pay-api.vercel.app/healthz",
+      "deploymentId": "dpl_5DtiVNwW2ui7Qpogmmb2YsZ32f86",
+      "runtimeCommit": "7d57f5f",
+      "gatewayMaxDurationSeconds": 60
+    }
+  },
+  "github": {
+    "organization": "https://github.com/Stellar-Policy-Pay",
+    "repositories": {
+      ".github": "https://github.com/Stellar-Policy-Pay/.github",
+      "contracts": "https://github.com/Stellar-Policy-Pay/contracts",
+      "backend": "https://github.com/Stellar-Policy-Pay/backend",
+      "frontend": "https://github.com/Stellar-Policy-Pay/frontend"
+    },
+    "backendChecks": {
+      "runId": 49690245524,
+      "commit": "7d57f5f",
+      "conclusion": "success"
+    },
+    "reconcileWorkflows": [
+      { "runId": 49693432956, "commit": "7d57f5f", "conclusion": "success" },
+      { "runId": 49694109543, "commit": "7d57f5f", "conclusion": "success" }
+    ]
+  },
+  "contracts": {
+    "network": "stellar:testnet",
+    "legacyVaultWasm": "008fe4db6e979fa828b6aee17a0f50163f0b7fe51f7b79d5ed4354dc6527441b",
+    "v2VaultWasm": "fb5e5dcc1fe797fbb646e75ea097e5061248196891c0f45b2b784b9611259724",
+    "passkeyVerifier": "CC7EKIHQP3TN4CARQDND6CEOY2UXLWWC2X5GHTD5NLAT7BG5GPZIOM3F",
+    "cctpForwarder": "CA66Q2WFBND6V4UEB7RD4SAXSVIWMD6RA4X3U32ELVFGXV5PJK4T4VSZ",
+    "ownerKeyVault": "CCKWR7M5GZS7P2AGEO5I5CAQCFOY5RCRTPYNFI7AILU5SRKNTD3IFFAK",
+    "passkeyVerificationVault": "CCYB5EHNKDLW4HYCTBDPQXNA3I4XHWVYMPME6B2EI6YNYQ5DVYUFLTZI",
+    "genlayerReviewer": "0x51c27A76F6b2bD6D8311F18fba3D12907D8f61B2"
+  },
+  "cctp": {
+    "registryVersion": 1,
+    "enabledDirections": ["6-27"],
+    "disabledDirections": ["27-6"],
+    "source": {
+      "family": "evm",
+      "network": "Base Sepolia",
+      "chainId": 84532,
+      "domain": 6,
+      "usdc": "0x036CbD53842c5426634e7929541eC2318f3dCF7e",
+      "tokenMessenger": "0x8FE6B999Dc680CcFDD5Bf7EB0974218be2542DAA"
+    },
+    "destination": {
+      "family": "stellar",
+      "network": "stellar:testnet",
+      "domain": 27,
+      "forwarder": "CA66Q2WFBND6V4UEB7RD4SAXSVIWMD6RA4X3U32ELVFGXV5PJK4T4VSZ"
+    },
+    "liveDeposit": {
+      "transferId": "0xc0f96e537d4de99410c630fcc95b5ace20a682f86ba604be8285b799682c2064",
+      "vaultId": "CCYB5EHNKDLW4HYCTBDPQXNA3I4XHWVYMPME6B2EI6YNYQ5DVYUFLTZI",
+      "amount": "0.1",
+      "amountUnits": "100000",
+      "approval": {
+        "transactionHash": "0xc940662be6b33a49f39d4493b4b17f454e6e294c3ad364550f76912531db9ce1",
+        "blockNumber": 72301644,
+        "gasUsed": "55437"
+      },
+      "burn": {
+        "transactionHash": "0x0ac068fb5e7273c7ba5fc13d35caf8f39597ac475feb00e4f83c6ad2c9344b82",
+        "blockNumber": 72301653,
+        "gasUsed": "114132"
+      },
+      "circleAttestation": {
+        "status": "complete",
+        "cctpVersion": 2,
+        "messageBytes": 994,
+        "attestationBytes": 262
+      },
+      "stellarMint": {
+        "transactionHash": "ef6b6a246a64613b3dc6364a2e29b2e4667dfd11b33133e7ea4fa0465ffe4dfe",
+        "ledger": 6272146,
+        "successful": true,
+        "sourceAccount": "GCBQMDCEICNDEVADJC2P7HYRVY2PNP47PF5GP44KXXGWTMO2FHKVMGBX",
+        "feeChargedStroops": "449373",
+        "contractEvents": 1
+      },
+      "vaultBalanceAfter": "0.1"
+    }
+  },
+  "telegram": {
+    "botUsername": "stellarpolicypaybot",
+    "webhookUrl": "https://stellar-policy-pay-api.vercel.app/api/telegram/webhook",
+    "webhookRegistered": true,
+    "allowedUpdates": ["message", "callback_query"],
+    "webhookSecretConfigured": true,
+    "authChecks": {
+      "missingSecret": 401,
+      "signedInvalidUpdate": 200
+    }
+  },
+  "wallets": {
+    "cctpBaseSepolia": {
+      "address": "0x3610a353F24A5f6c48Ba8e2B86b594711f77726b",
+      "network": "Base Sepolia",
+      "role": "CCTP source and destination relayer",
+      "funded": true,
+      "ethBalanceWeiAtBlock72324752": "9998982550383552",
+      "usdcBalanceUnitsAtBlock72324752": "19900000"
+    },
+    "stellarSponsor": "GCUUJNWXPDP2VGFQRHLG32YNI44GEALGATLQLH7ZDHKMQGCIS7RMFSJN",
+    "stellarSponsorXlm": "9999.8950167"
+  },
+  "verification": {
+    "health": "ready",
+    "config": "Telegram bot username, CCTP bridge, and x402 capabilities enabled",
+    "passkeyVaultSetup": "browser passkey registration, sponsored smart-account deployment, setup preparation, WebAuthn signing, broadcast, and on-chain confirmation",
+    "cctpDeposit": "Base Sepolia USDC approval and burn, Circle standard attestation, Stellar mint_and_forward, and vault balance increase all verified live",
+    "backendTests": { "tests": 198, "passed": 197, "skipped": 1, "result": "passing; two hosted timing tests pass in isolation under load" },
+    "frontendTests": { "unitTests": 54, "result": "passing" },
+    "e2e": { "tests": 16, "result": "updated transient-503 recovery assertion; verified locally" }
+  },
+  "manualLimitations": [
+    "The reverse Stellar to Base Sepolia direction (27-6) remains disabled until a live withdrawal is verified.",
+    "All CCTP routes except Base Sepolia to Stellar Testnet remain disabled in SPP_CCTP_VERIFIED_DIRECTIONS.",
+    "Circle Sandbox rejected both Stellar-Sui directions; Sui support remains unavailable."
+  ]
+}
