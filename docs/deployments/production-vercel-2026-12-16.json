@@ -8,15 +8,15 @@
       "url": "https://stellar-policy-pay.vercel.app",
       "deploymentId": "dpl_Fja5WtdBkdF1SPf7gYb8fnW49xz2",
       "deploymentUrl": "https://stellar-policy-p8vi6ghee-gen-daves-projects.vercel.app",
-      "runtimeCommit": "pending-push",
-      "latestRepoCommit": "pending-push"
+      "runtimeCommit": "34adbf2",
+      "latestRepoCommit": "34adbf2"
     },
     "api": {
       "url": "https://stellar-policy-pay-api.vercel.app",
       "healthUrl": "https://stellar-policy-pay-api.vercel.app/healthz",
       "deploymentUrl": "https://stellar-policy-pay-6i55fc39d-gen-daves-projects.vercel.app",
-      "runtimeCommit": "pending-push",
-      "latestRepoCommit": "pending-push",
+      "runtimeCommit": "9cf60b5",
+      "latestRepoCommit": "9cf60b5",
       "gatewayMaxDurationSeconds": 60
     }
   },
