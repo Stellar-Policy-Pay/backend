@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "verifiedAt": "2026-12-16T02:20:00Z",
+  "verifiedAt": "2026-12-16T02:30:00Z",
   "environment": "production",
   "vercel": {
     "scope": "gen-daves-projects",
@@ -15,7 +15,7 @@
       "healthUrl": "https://stellar-policy-pay-api.vercel.app/healthz",
       "deploymentId": "dpl_5DtiVNwW2ui7Qpogmmb2YsZ32f86",
       "runtimeCommit": "7d57f5f",
-      "latestRepoCommit": "d32d8cd",
+      "latestRepoCommit": "395f288",
       "gatewayMaxDurationSeconds": 60
     }
   },
@@ -28,8 +28,8 @@
       "frontend": "https://github.com/Stellar-Policy-Pay/frontend"
     },
     "backendChecks": {
-      "runId": 49699039919,
-      "commit": "d32d8cd",
+      "runId": 49700730462,
+      "commit": "395f288",
       "conclusion": "success"
     },
     "frontendChecks": {
@@ -40,6 +40,62 @@
     "reconcileWorkflows": [
       { "runId": 49693432956, "commit": "7d57f5f", "conclusion": "success" },
       { "runId": 49694109543, "commit": "7d57f5f", "conclusion": "success" }
+    ]
+  },
+  "environmentVariables": {
+    "note": "Names only. Values live in Vercel and GitHub; no secret values are committed.",
+    "vercelApi": [
+      "SPP_APP_ORIGIN",
+      "SPP_CCTP_EVM_RELAYER_KEY",
+      "SPP_CCTP_EVM_RPC_URLS",
+      "SPP_CCTP_STELLAR_RELAYER_SECRET",
+      "SPP_CCTP_VERIFIED_DIRECTIONS",
+      "SPP_EXECUTOR_SECRET",
+      "SPP_FRONTEND_PROXY_TOKEN",
+      "SPP_GENLAYER_CONTRACT",
+      "SPP_GENLAYER_PRIVATE_KEY",
+      "SPP_GENLAYER_RPC_URL",
+      "SPP_MONGODB_COLLECTION",
+      "SPP_MONGODB_DATABASE",
+      "SPP_MONGODB_URI",
+      "SPP_PUBLIC_STELLAR_RPC_URL",
+      "SPP_STELLAR_RPC_URL",
+      "SPP_STELLAR_SPONSOR_SECRET",
+      "SPP_TELEGRAM_BOT_TOKEN",
+      "SPP_TELEGRAM_BOT_USERNAME",
+      "SPP_TELEGRAM_WEBHOOK_SECRET",
+      "SPP_TREASURY_WASM_HASH",
+      "SPP_VAULT_V2_WASM_HASH",
+      "SPP_X402_MERCHANT_RECIPIENT",
+      "CRON_SECRET"
+    ],
+    "vercelFrontend": [
+      "BACKEND_URL",
+      "BACKEND_PROXY_TOKEN"
+    ],
+    "githubActionsSecrets": [
+      "SPP_CCTP_EVM_RELAYER_KEY",
+      "SPP_CCTP_EVM_RPC_URLS",
+      "SPP_CCTP_STELLAR_RELAYER_SECRET",
+      "SPP_EXECUTOR_SECRET",
+      "SPP_GENLAYER_PRIVATE_KEY",
+      "SPP_GENLAYER_RPC_URL",
+      "SPP_MONGODB_URI",
+      "SPP_STELLAR_RPC_URL",
+      "SPP_STELLAR_SPONSOR_SECRET",
+      "SPP_TELEGRAM_BOT_TOKEN",
+      "SPP_TELEGRAM_WEBHOOK_SECRET"
+    ],
+    "githubActionsVariables": [
+      "SPP_APP_ORIGIN",
+      "SPP_CCTP_VERIFIED_DIRECTIONS",
+      "SPP_GENLAYER_CONTRACT",
+      "SPP_MONGODB_COLLECTION",
+      "SPP_MONGODB_DATABASE",
+      "SPP_PUBLIC_STELLAR_RPC_URL",
+      "SPP_TELEGRAM_BOT_USERNAME",
+      "SPP_TREASURY_WASM_HASH",
+      "SPP_VAULT_V2_WASM_HASH"
     ]
   },
   "contracts": {
