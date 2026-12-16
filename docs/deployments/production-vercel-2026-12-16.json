@@ -1,19 +1,21 @@
 {
   "schemaVersion": 1,
-  "verifiedAt": "2026-12-16T02:07:21Z",
+  "verifiedAt": "2026-12-16T02:20:00Z",
   "environment": "production",
   "vercel": {
     "scope": "gen-daves-projects",
     "frontend": {
       "url": "https://stellar-policy-pay.vercel.app",
       "deploymentId": "dpl_EX7Ptapy1Vxo7HiDPG3xTbx17s71",
-      "runtimeCommit": "6a2edb1"
+      "runtimeCommit": "6a2edb1",
+      "latestRepoCommit": "c73a8a4"
     },
     "api": {
       "url": "https://stellar-policy-pay-api.vercel.app",
       "healthUrl": "https://stellar-policy-pay-api.vercel.app/healthz",
       "deploymentId": "dpl_5DtiVNwW2ui7Qpogmmb2YsZ32f86",
       "runtimeCommit": "7d57f5f",
+      "latestRepoCommit": "d32d8cd",
       "gatewayMaxDurationSeconds": 60
     }
   },
@@ -26,8 +28,13 @@
       "frontend": "https://github.com/Stellar-Policy-Pay/frontend"
     },
     "backendChecks": {
-      "runId": 49690245524,
-      "commit": "7d57f5f",
+      "runId": 49699039919,
+      "commit": "d32d8cd",
+      "conclusion": "success"
+    },
+    "frontendChecks": {
+      "runId": 49699047694,
+      "commit": "c73a8a4",
       "conclusion": "success"
     },
     "reconcileWorkflows": [
