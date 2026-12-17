@@ -55,6 +55,13 @@ function bearer(request: Request) {
   return key;
 }
 
+function applyIdempotencyHeader(input: unknown, request: Request): unknown {
+  const key = request.headers.get('idempotency-key')?.trim();
+  if (!key || !input || typeof input !== 'object' || Array.isArray(input)) return input;
+  if ('idempotencyKey' in input || 'idempotency_key' in input) return input;
+  return { ...input, idempotencyKey: key };
+}
+
 interface AppOptions {
   store: AtomicStore;
   stellar: OwnerChain & Settlement;
@@ -98,7 +105,7 @@ export function createApp({ store, stellar, appOrigin, frontendProxyToken, now =
     try {
       if (method === 'OPTIONS' && origin === appOrigin) {
         headers.set('access-control-allow-methods', 'GET, POST, OPTIONS');
-        headers.set('access-control-allow-headers', 'Content-Type, Authorization, X-SPP-Expected-Owner, X-Request-Id');
+        headers.set('access-control-allow-headers', 'Content-Type, Authorization, Idempotency-Key, X-SPP-Expected-Owner, X-Request-Id');
         headers.set('access-control-max-age', '600');
         return new Response(null, { status: 204, headers });
       }
@@ -155,7 +162,8 @@ export function createApp({ store, stellar, appOrigin, frontendProxyToken, now =
         }
         if (pathname === '/api/v1/spend' || pathname === '/api/v1/payments') {
           if (method === 'POST') {
-            const payment = await payments.create(key, await readJson(request));
+            const input = applyIdempotencyHeader(await readJson(request), request);
+            const payment = await payments.create(key, input);
             if (pending(payment.status)) await wakeWorker?.();
             return pending(payment.status) ? ok(payment, 202, { 'retry-after': '10' })
               : ok(payment, 200);

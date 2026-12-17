@@ -193,6 +193,7 @@ test('validates JSON, signatures, decimal amounts and browser CORS before accept
   const cors = await f.app(new Request(route, { method: 'OPTIONS', headers: { origin } }));
   expect(cors.status).toBe(204);
   expect(cors.headers.get('access-control-allow-origin')).toBe(origin);
+  expect(cors.headers.get('access-control-allow-headers')).toContain('Idempotency-Key');
   expect((await send('{', 'application/json')).status).toBe(400);
   expect((await send('null', 'text/plain')).status).toBe(415);
   expect((await send('"' + 'a'.repeat(145_000) + '"', 'application/json')).status).toBe(413);
@@ -204,6 +205,22 @@ test('validates JSON, signatures, decimal amounts and browser CORS before accept
   expect((await f.request('/api/owner/setup', { name: 'Market agent', ...policyInput, perPayment: '0' }, headers)).status).toBe(400);
   expect((await f.request('/api/owner/setup', { name: 'Market agent', ...policyInput, validUntil: '2025-01-01T00:00:00.000Z' }, headers)).status).toBe(400);
   expect((await f.request('/api/owner/setup', { name: 'Market agent', ...policyInput, recipients: [address, address] }, headers)).status).toBe(400);
+});
+
+test('accepts an Idempotency-Key header and keeps header-only retries on the same request', async () => {
+  const f = fixture();
+  const headers = await signIn(f);
+  await setup(f, headers);
+  const { data: { apiKey } } = await (await f.request('/api/owner/agents/' + vaultId + '/credentials', {}, headers)).json();
+  const agent = { authorization: 'Bearer ' + apiKey, 'idempotency-key': 'header-retry-1' };
+  const payment = { recipient: owner.publicKey(), amount: '1', service: 'Data', purpose: 'Market report' };
+  const first = await f.request('/api/v1/payments', payment, agent);
+  expect(first.status).toBe(202);
+  const firstBody = await first.json();
+  const replay = await f.request('/api/v1/payments', payment, agent);
+  expect(replay.status).toBe(202);
+  expect((await replay.json()).data.id).toBe(firstBody.data.id);
+  expect((await f.store.read()).payments).toHaveLength(1);
 });
 
 test('one owner hitting their rate limit leaves another authenticated owner behind the same proxy unaffected', async () => {
