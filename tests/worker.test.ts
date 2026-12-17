@@ -110,7 +110,7 @@ test('rejects a vault as its own merchant before charging any budget or starting
   expect(await f.worker().runOnce()).toBe(false);
 });
 
-test('a pruned payment retains its on-chain request ID across retries and credential rotation', async () => {
+test('a pruned payment stays recoverable and request IDs bind to the policy, key, and idempotency key', async () => {
   const f = await fixture();
   const payment = await f.create();
   await f.drain();
@@ -118,11 +118,10 @@ test('a pruned payment retains its on-chain request ID across retries and creden
 
   f.advance(HISTORY_AGE + 1);
   await f.worker().runOnce();
-  await expect(f.view(payment)).rejects.toMatchObject({ code: 'PAYMENT_NOT_FOUND' });
-
   const rotated = await f.payments.issueKey(owner, vaultId);
+  await expect(f.payments.get(rotated, payment.id)).rejects.toMatchObject({ code: 'PAYMENT_NOT_FOUND' });
   const retry = await f.payments.create(rotated, input);
-  expect(retry.id).toBe(payment.id);
+  expect(retry.id).not.toBe(payment.id);
 
   const otherVaultId = StrKey.encodeContract(Buffer.alloc(32, 17));
   await f.store.update(state => ({ ...state, vaults: [...state.vaults, { ...state.vaults[0]!, id: otherVaultId, keyDigest: undefined }] }));

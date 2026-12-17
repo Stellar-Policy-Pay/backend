@@ -63,7 +63,9 @@ describe("the MCP payment client", () => {
     const client = new AgentPayClient(origin, apiKey, { fetch: (input, init) => app(new Request(input, init)) });
     await expect(client.history(2)).resolves.toMatchObject([{ id: hashText("399") }, { id: hashText("398") }]);
     const unbounded = await app(new Request(origin + "/api/v1/payments", { headers: { authorization: "Bearer " + apiKey } }));
-    expect((await unbounded.json()).data).toHaveLength(400);
+    expect((await unbounded.json()).data).toHaveLength(25);
+    const capped = await app(new Request(origin + "/api/v1/payments?limit=100", { headers: { authorization: "Bearer " + apiKey } }));
+    expect((await capped.json()).data).toHaveLength(100);
     const invalid = await app(new Request(origin + "/api/v1/payments?limit=-1", { headers: { authorization: "Bearer " + apiKey } }));
     expect(invalid.status).toBe(400);
   });

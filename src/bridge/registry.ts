@@ -96,8 +96,93 @@ export const CCTP_TESTNET_ROUTES: readonly Readonly<CctpRoute>[] = Object.freeze
 
 const routes = new Map(CCTP_TESTNET_ROUTES.map(route => [route.domain, route]));
 
+const chainAliases: Readonly<Record<string, number>> = Object.freeze({
+  ethereum: 0,
+  sepolia: 0,
+  'ethereum-sepolia': 0,
+  avalanche: 1,
+  fuji: 1,
+  'avalanche-fuji': 1,
+  optimism: 2,
+  'op-sepolia': 2,
+  arbitrum: 3,
+  'arbitrum-sepolia': 3,
+  solana: 5,
+  'solana-devnet': 5,
+  'solana:devnet': 5,
+  base: 6,
+  'base-sepolia': 6,
+  polygon: 7,
+  amoy: 7,
+  'polygon-amoy': 7,
+  sui: 8,
+  'sui-testnet': 8,
+  aptos: 9,
+  'aptos-testnet': 9,
+  unichain: 10,
+  'unichain-sepolia': 10,
+  linea: 11,
+  'linea-sepolia': 11,
+  'codex-testnet': 12,
+  sonic: 13,
+  'sonic-testnet': 13,
+  worldchain: 14,
+  'world-chain-sepolia': 14,
+  monad: 15,
+  'monad-testnet': 15,
+  sei: 16,
+  'sei-testnet': 16,
+  xdc: 18,
+  'xdc-apothem': 18,
+  hyperevm: 19,
+  'hyperevm-testnet': 19,
+  ink: 21,
+  'ink-testnet': 21,
+  plume: 22,
+  'plume-testnet': 22,
+  starknet: 25,
+  'starknet-sepolia': 25,
+  arc: 26,
+  'arc-testnet': 26,
+  stellar: 27,
+  'stellar-testnet': 27,
+  'stellar:testnet': 27,
+  edge: 28,
+  'edge-testnet': 28,
+  injective: 29,
+  'injective-testnet': 29,
+  morph: 30,
+  'morph-hoodi': 30,
+  pharos: 31,
+  'pharos-atlantic': 31,
+  cronos: 32,
+  'cronos-testnet': 32,
+  plasma: 33,
+  'plasma-testnet': 33,
+  'x-layer': 37,
+  'x-layer-testnet': 37,
+});
+
 export function getCctpRoute(domain: number): Readonly<CctpRoute> | undefined {
   return routes.get(domain);
+}
+
+export function resolveCctpRoute(chain: string | number | undefined | null): Readonly<CctpRoute> | undefined {
+  if (chain === undefined || chain === null) return getCctpRoute(STELLAR_CCTP_DOMAIN);
+  if (typeof chain === 'number') return getCctpRoute(chain);
+  const trimmed = chain.trim();
+  if (!trimmed) return undefined;
+  if (/^\d+$/.test(trimmed)) {
+    const numeric = Number(trimmed);
+    const byDomain = routes.get(numeric);
+    if (byDomain) return byDomain;
+    return CCTP_TESTNET_ROUTES.find(route => route.family === 'evm' && route.chainId === numeric);
+  }
+  const normalized = trimmed.toLowerCase().replace(/[_\s]+/g, '-').replace(/^stellar:/, 'stellar-');
+  const alias = chainAliases[normalized];
+  if (alias !== undefined) return routes.get(alias);
+  return CCTP_TESTNET_ROUTES.find(route =>
+    route.slug.toLowerCase() === normalized || route.label.toLowerCase() === trimmed.toLowerCase());
 }
 
 export function requireCctpRoute(domain: number): Readonly<CctpRoute> {

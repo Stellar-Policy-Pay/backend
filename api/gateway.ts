@@ -5,7 +5,7 @@ export default {
   async fetch(request: Request) {
     const url = new URL(request.url);
     const route = url.searchParams.get('route');
-    if (!route || !/^(?:healthz|api\/(?:config|telegram\/webhook|demo\/x402\/data|(?:auth|owner|v1)\/[A-Za-z\d_/-]+))$/.test(route))
+    if (!route || !/^(?:healthz|api\/(?:config|chains|telegram\/webhook|demo\/x402\/data|explorer\/requests(?:\/[A-Za-z\d_-]+)?|(?:auth|owner|v1)\/[A-Za-z\d_/-]+))$/.test(route))
       return new Response(null, { status: 404 });
     url.pathname = '/' + route;
     url.searchParams.delete('route');

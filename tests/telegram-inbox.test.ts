@@ -83,3 +83,37 @@ test('unlinking a chat during its balance read suppresses the previous owner’s
   await delivery;
   expect(send).toHaveBeenCalledExactlyOnceWith('77', expect.stringContaining('/start'), appOrigin + '/workspace');
 });
+
+test('a linked chat can submit a payment request and receives verdict and payout updates', async () => {
+  let now = 100_000;
+  const store = new MemoryStore({ telegramLinks: [{ owner: 'owner-1', chatId: '77' }] });
+  const send = vi.fn(async () => {});
+  let status = 'queued';
+  const request = vi.fn(async (_owner: string, input: { args: string; updateId: number; chatId: string }) => ({
+    paymentId: '0x' + 'a'.repeat(64), status, text: `Submitted ${input.args} (#${input.updateId})`,
+  }));
+  const bot = new TelegramBot(store, {
+    ...botOptions, send,
+    request,
+    async paymentStatus() {
+      return { status, text: `Request 0x${'a'.repeat(64)}\nStatus: ${status}` };
+    },
+  }, () => now);
+  await bot.webhook(webhookSecret, update(9, '/request Spotify 10 GCWZMW4EPG5RTBMOSY5RZ2OBDFJU7DVN3IMGKVUEGLHH4O3LPMIYZARD Monthly subscription'));
+  await bot.runPending();
+  expect(request).toHaveBeenCalledWith('owner-1', expect.objectContaining({ updateId: 9, chatId: '77', args: 'Spotify 10 GCWZMW4EPG5RTBMOSY5RZ2OBDFJU7DVN3IMGKVUEGLHH4O3LPMIYZARD Monthly subscription' }));
+  expect(send).toHaveBeenCalledWith('77', 'Submitted Spotify 10 GCWZMW4EPG5RTBMOSY5RZ2OBDFJU7DVN3IMGKVUEGLHH4O3LPMIYZARD Monthly subscription (#9)', expect.stringContaining('/scan?request=0x'));
+  expect((await store.read()).telegramWatches).toMatchObject([{ paymentId: '0x' + 'a'.repeat(64), lastStatus: 'queued' }]);
+  expect((await store.read()).telegramWatches?.[0]?.completedAt).toBeUndefined();
+
+  status = 'approved';
+  now += 10_000;
+  await bot.runPending();
+  expect(send).toHaveBeenLastCalledWith('77', 'Request 0x' + 'a'.repeat(64) + '\nStatus: approved', expect.stringContaining('/scan?request=0x'));
+
+  status = 'settled';
+  now += 10_000;
+  await bot.runPending();
+  expect(send).toHaveBeenLastCalledWith('77', expect.stringContaining('Status: settled'), expect.stringContaining('/scan?request=0x'));
+  expect((await store.read()).telegramWatches?.[0]?.completedAt).toEqual(now);
+});

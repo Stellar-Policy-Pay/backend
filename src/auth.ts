@@ -77,10 +77,12 @@ export async function rateLimit(store: AtomicStore, scope: string, address: stri
   await store.update(state => {
     const active = state.rateWindows.filter(window => window.endsAt > now);
     const existing = active.find(window => window.key === key);
-    if ((existing?.count ?? 0) >= limit)
-      throw new AppError('RATE_LIMITED', 'Too many requests. Wait a minute and retry.', 429);
+    if ((existing?.count ?? 0) >= limit) {
+      const retryAfterSeconds = existing ? Math.max(1, Math.ceil((existing.endsAt - now) / 1000)) : 60;
+      throw new AppError('RATE_LIMITED', `Too many requests. Retry in ${retryAfterSeconds} seconds.`, 429, retryAfterSeconds);
+    }
     // Expired windows are removed on every update. Reserve the document margin for chain recovery.
-    if (!existing && active.length >= 2000) throw new AppError('RATE_LIMITED', 'Too many concurrent clients. Retry shortly.', 429);
+    if (!existing && active.length >= 2000) throw new AppError('RATE_LIMITED', 'Too many concurrent clients. Retry shortly.', 429, 30);
     const next = existing ? { ...existing, count: existing.count + 1 } : { key, endsAt: now + 60_000, count: 1 };
     return { ...state, rateWindows: [...active.filter(window => window.key !== key), next] };
   });

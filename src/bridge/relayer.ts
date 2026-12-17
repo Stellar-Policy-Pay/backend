@@ -13,6 +13,7 @@ import { createSolanaMintHandler, type SolanaMintTransport } from './solana.js';
 import { createSolanaRpcTransport, type SolanaRelaySettings } from './solana-rpc.js';
 import { createAptosMintHandler, type AptosMintSettings, type AptosMintTransport } from './aptos-relay.js';
 import { createStarknetMintHandler, type StarknetMintTransport, type StarknetRelaySettings } from './starknet-relay.js';
+import { createOneShotEvmRelay, supportsOneShot, type OneShotSettings } from './oneshot.js';
 
 const TX_DURATION_MS = 120_000;
 
@@ -40,6 +41,7 @@ export interface EvmMintTransport {
 export interface CctpRelayerSettings {
   stellar?: { rpcUrl: string; secret: string; feeLimit?: bigint };
   evm?: readonly { domain: number; rpcUrl: string; privateKey: Hex }[];
+  oneShot?: OneShotSettings;
   solana?: SolanaRelaySettings;
   aptos?: AptosMintSettings;
   starknet?: StarknetRelaySettings;
@@ -301,7 +303,12 @@ export function createCctpRelayer(settings: CctpRelayerSettings = {}, overrides:
     const route = requireCctpRoute(setting.domain);
     if (route.family !== 'evm' || handlers.has(route.domain))
       throw new CctpError('CCTP_INVALID_RELAYER', 'Each EVM relayer requires a distinct EVM Testnet domain.');
-    handlers.set(route.domain, evmRelay(route, overrides.evm?.get(route.domain) ?? evmTransport(route, setting.rpcUrl, setting.privateKey)));
+    const override = overrides.evm?.get(route.domain);
+    const handler = override ? evmRelay(route, override)
+      : settings.oneShot && supportsOneShot(route)
+        ? createOneShotEvmRelay(route, setting.rpcUrl, setting.privateKey, settings.oneShot)
+        : evmRelay(route, evmTransport(route, setting.rpcUrl, setting.privateKey));
+    handlers.set(route.domain, handler);
   }
   return routeCctpRelayers(handlers);
 }

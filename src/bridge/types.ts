@@ -198,6 +198,7 @@ export type CctpPreparedMint = MintEvidence & MintCall;
 export interface CctpMintSubmission {
   transactionHash: string;
   signedTransaction?: string;
+  relayTaskId?: string;
   expiresAt?: number;
   preparedLedger?: number;
   lastValidBlockHeight?: number;

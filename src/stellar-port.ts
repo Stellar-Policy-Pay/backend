@@ -24,7 +24,7 @@ export interface StellarConfig {
 }
 
 export type OwnerIntent = { type: 'setup'; name: string; policy: Policy } |
-  { type: 'configure'; vaultId: string; policy: Policy; expectedVersion: number } |
+  { type: 'configure'; vaultId: string; policy: Policy; expectedVersion: number; v3?: boolean } |
   { type: 'pause' | 'revoke'; vaultId: string; expectedVersion: number } |
   { type: 'fund'; vaultId: string; amountUnits: string } |
   { type: 'withdraw'; vaultId: string; amountUnits: string } |
@@ -43,6 +43,7 @@ export interface OwnerPreparation {
 
 export interface OwnerChain {
   readonly config: StellarConfig;
+  readonly supportsV3?: boolean;
   snapshot(vaultId: string): Promise<VaultSnapshot>;
   assertRecipientReady?(recipient: string): Promise<void>;
   prepareOwner(owner: string, intent: OwnerIntent): Promise<OwnerPreparation>;

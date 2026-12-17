@@ -45,10 +45,18 @@ Copy `mcp.json` (Cursor/OpenClaw) or `claude_desktop_config.json` (Claude Deskto
 
 ## Exposed surface
 
-Tools: `agentpay_get_config`, `agentpay_get_vault`, `agentpay_get_policy`, `agentpay_list_recipients`, `agentpay_get_stats`, `agentpay_check_payment`, `agentpay_request_payment`, `agentpay_payment_status`, `agentpay_payment_history`, `agentpay_explain_error`, `agentpay_get_error_catalog`.
+Sixteen tools:
 
-Resources: `agentpay://config`, `agentpay://vault/profile`, `agentpay://vault/policy`, `agentpay://vault/stats`, `agentpay://payments/{id}`, `agentpay://errors`, `agentpay://schema`.
+- **Readiness/config:** `agentpay_get_config`, `agentpay_get_vault`, `agentpay_get_policy`, `agentpay_get_balance`, `agentpay_get_chains`, `agentpay_list_recipients`, `agentpay_get_stats`
+- **Payment workflow:** `agentpay_check_payment`, `agentpay_request_payment`, `agentpay_payment_status`, `agentpay_payment_history`, `agentpay_recover_payment`
+- **Public explorer:** `agentpay_explorer_search`, `agentpay_explorer_request`
+- **Error help:** `agentpay_explain_error`, `agentpay_get_error_catalog`
 
-Prompts: `pay_invoice`, `reconcile_payment`, `review_spending`, `explain_failure`.
+Eight static resources plus one resource template:
 
-Owner-only actions (policy edits, funding, withdrawals, key rotation, pause/revoke, passkey signing, and CCTP transfers) are intentionally not exposed. Use the workspace for those.
+- `agentpay://config`, `agentpay://vault/profile`, `agentpay://vault/policy`, `agentpay://vault/stats`, `agentpay://vault/balance`, `agentpay://chains`, `agentpay://errors`, `agentpay://schema`
+- Template: `agentpay://payments/{id}`
+
+Four prompts: `pay_invoice`, `reconcile_payment`, `review_spending`, `explain_failure`.
+
+Cross-chain agent payouts are supported through `destination_chain` on `agentpay_check_payment` and `agentpay_request_payment` for V3 vaults with an allowlisted destination and `spendEnabled: true` route. Owner-only actions (policy edits, vault funding, owner withdrawals, key rotation, pause/revoke, and passkey signing) are intentionally not exposed; use the workspace for those. The public explorer is available at `/scan` on the frontend.

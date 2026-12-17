@@ -1,5 +1,9 @@
 import { z } from 'zod';
-import { AppError, hash32, pending, policyKey, secret, verdictSchema, type GovernanceJournal, type Payment, type Vault } from './domain.js';
+import { AppError, NETWORK, hash32, pending, policyKey, secret, verdictSchema,
+  type GovernanceJournal, type Payment, type PaymentBridgeState, type Vault } from './domain.js';
+import { CctpError, prepareDestinationMint, prepareWithdrawal, resolveSourceBurn,
+  type CctpIrisClient, type CctpRelayer } from './bridge/index.js';
+import { STELLAR_CCTP_DOMAIN } from './bridge/registry.js';
 import type { Governance } from './genlayer.js';
 import { assertLimits, assertPaymentAuthority } from './payments.js';
 import type { Settlement } from './stellar-port.js';
@@ -15,10 +19,17 @@ const decisionSchema = z.object({ request_id: hash32, policy_key: z.string(), re
 
 const due = (payment: Payment, now: number) => (payment.retryAt ?? 0) <= now;
 
+export interface BridgeSpendRuntime {
+  iris: CctpIrisClient;
+  relayer: CctpRelayer;
+}
+
 function selectPayment(state: State, now: number): Payment | undefined {
   const executing = state.payments.find(p => p.settlement);
+  const bridging = state.payments.find(p => p.status === 'bridging' && due(p, now));
   const governing = state.payments.find(p => p.registration || p.evaluation);
   if (executing && due(executing, now)) return executing;
+  if (bridging) return bridging;
   if (governing && due(governing, now)) return governing;
   if (!executing) {
     const approved = state.payments.find(p => p.status === 'approved' && due(p, now));
@@ -38,7 +49,7 @@ function expirePayments(state: State, now: number, canRecoverMerchant: boolean) 
   const current = prune(state, now);
   return {
     ...current,
-    payments: current.payments.map(p => pending(p.status) && p.status !== 'executing' &&
+    payments: current.payments.map(p => pending(p.status) && p.status !== 'executing' && p.status !== 'bridging' &&
       !(p.status === 'awaiting_settlement' && canRecoverMerchant) &&
       Math.min(p.expiresAt, p.x402Authorization ? p.x402Authorization.validUntil * 1000 : p.expiresAt) <= now
       ? { ...p, ...terminal('expired', 'Payment authorization expired.'), retryAt: p.retryAt } : p),
@@ -58,6 +69,7 @@ export class PaymentWorker {
     private readonly governance: Governance,
     private readonly now = Date.now,
     private readonly report: (reference: string, code: string) => void = () => {},
+    private readonly bridge?: BridgeSpendRuntime,
   ) {}
 
   async runOnce(): Promise<boolean> {
@@ -81,6 +93,7 @@ export class PaymentWorker {
   }
 
   private async advance(payment: Payment, token: string) {
+    if (payment.status === 'bridging') return this.reconcileBridge(payment, token);
     if (payment.settlement) return this.reconcilePayment(payment, token);
     if (payment.registration) return this.reconcileGovernance(payment, token, 'registration', payment.registration);
     if (payment.evaluation) return this.reconcileGovernance(payment, token, 'evaluation', payment.evaluation);
@@ -94,7 +107,9 @@ export class PaymentWorker {
     const vault = this.vaultFor(payment, (await this.store.read()).vaults);
     const snapshot = await this.stellar.snapshot(vault.id);
     assertPaymentAuthority(vault, snapshot, this.stellar.executor, this.now());
-    assertLimits(vault.id, snapshot, payment.recipient, payment.amountUnits, []);
+    const destination = payment.destinationDomain !== undefined && payment.mintRecipient
+      ? { domain: payment.destinationDomain, bytes32: payment.mintRecipient } : undefined;
+    assertLimits(vault.id, snapshot, payment.recipient, payment.amountUnits, [], destination);
     return vault;
   }
 
@@ -220,9 +235,88 @@ export class PaymentWorker {
       await this.stellar.send(journal);
       return this.wait(payment.id, token);
     }
+    if (outcome === 'settled' && this.isCrossChain(payment)) {
+      const bridge = this.initializeBridge(payment);
+      await this.patch(payment.id, token, current => ({ ...current, status: 'bridging', settlement: undefined,
+        bridge, retryAt: undefined, failures: undefined }));
+      return;
+    }
     const message = outcome === 'settled' ? payment.reason ?? '' : outcome === 'failed'
       ? 'The Stellar transaction did not settle the payment.' : 'The Stellar receipt does not prove this payment.';
     await this.patch(payment.id, token, current => ({ ...current, ...terminal(outcome, message), settlement: undefined }));
+  }
+
+  private isCrossChain(payment: Payment) {
+    return payment.destinationDomain !== undefined && payment.destinationDomain !== STELLAR_CCTP_DOMAIN;
+  }
+
+  private initializeBridge(payment: Payment): PaymentBridgeState {
+    if (!payment.destinationDomain || !payment.mintRecipient || !payment.maxFeeUnits)
+      throw new AppError('CCTP_INVALID_ROUTE', 'The cross-chain destination details are incomplete.', 409);
+    const amount6 = String(BigInt(payment.amountUnits) / 10n);
+    const maxFee6 = String(BigInt(payment.maxFeeUnits) / 10n);
+    const { intent } = prepareWithdrawal({ sourceAddress: payment.vaultId,
+      destinationDomain: payment.destinationDomain, recipient: payment.recipient,
+      amountUnits: amount6, maxFeeUnits: maxFee6 });
+    return {
+      transferId: payment.id, sourceDomain: STELLAR_CCTP_DOMAIN, destinationDomain: payment.destinationDomain,
+      destinationChain: payment.destinationChain ?? intent.destinationDomain.toString(),
+      destinationLabel: payment.destinationLabel ?? payment.destinationChain ?? 'CCTP destination',
+      destinationFamily: payment.destinationFamily ?? 'evm', destinationAddress: payment.recipient,
+      amountUnits: amount6, maxFeeUnits: maxFee6, intent, status: 'awaiting_attestation',
+      ...(payment.transactionHash ? { sourceTransactionHash: payment.transactionHash } : {}),
+    };
+  }
+
+  private async reconcileBridge(payment: Payment, token: string) {
+    if (!this.bridge) throw new AppError('CCTP_RELAYER_UNAVAILABLE', 'The CCTP relayer runtime is not configured.', 503);
+    const state = payment.bridge;
+    if (!state) throw new AppError('CCTP_INVALID_ROUTE', 'The cross-chain transfer state is missing.', 409);
+    if (state.status === 'awaiting_attestation') {
+      if (!state.sourceTransactionHash) throw new AppError('CCTP_INVALID_TRANSACTION_HASH', 'The source burn transaction is missing.', 409);
+      const result = await resolveSourceBurn(this.bridge.iris, state.intent, state.sourceTransactionHash);
+      if (result.status === 'pending') return this.patchBridge(payment.id, token, { retryAt: this.now() + POLL_MS });
+      return this.patchBridge(payment.id, token, { status: 'minting', attestation: result.attestation,
+        netAmountUnits: result.attestation.netAmountUnits, retryAt: undefined, error: undefined });
+    }
+    if (state.status !== 'minting' || !state.attestation)
+      throw new AppError('CCTP_INVALID_ATTESTATION', 'The CCTP attestation is missing.', 409);
+    const prepared = prepareDestinationMint(state.attestation);
+    if (!state.mintSubmission) {
+      const mintSubmission = await this.bridge.relayer.prepareMint?.(prepared);
+      if (!mintSubmission)
+        throw new AppError('CCTP_RELAY_JOURNAL_UNAVAILABLE', 'The destination relayer cannot save a mint journal.', 503);
+      return this.patchBridge(payment.id, token, { mintSubmission,
+        ...(mintSubmission.relayTaskId ? {} : { destinationTransactionHash: mintSubmission.transactionHash }),
+        retryAt: undefined, error: undefined });
+    }
+    const outcome = await this.bridge.relayer.reconcileMint(prepared, state.mintSubmission.transactionHash, state.mintSubmission);
+    if (outcome.status === 'pending') {
+      if (state.mintSubmission.signedTransaction && this.bridge.relayer.broadcastMint) {
+        const mintSubmission = await this.bridge.relayer.broadcastMint(prepared, state.mintSubmission);
+        return this.patchBridge(payment.id, token, { mintSubmission, retryAt: this.now() + POLL_MS });
+      }
+      return this.patchBridge(payment.id, token, { retryAt: this.now() + POLL_MS });
+    }
+    if (outcome.status === 'failed')
+      return this.patchBridge(payment.id, token, { mintSubmission: undefined, retryAt: this.now() + POLL_MS });
+    if (outcome.status === 'confirmed') {
+      await this.patch(payment.id, token, current => ({ ...current, ...terminal('settled', current.reason ?? ''),
+        bridge: current.bridge ? { ...current.bridge, status: 'complete',
+          destinationTransactionHash: outcome.transactionHash, mintSubmission: undefined, retryAt: undefined, error: undefined } : current.bridge,
+        transactionHash: current.transactionHash ?? outcome.transactionHash }));
+      return;
+    }
+    await this.patch(payment.id, token, current => ({ ...current, ...terminal('verification_failed',
+      'The destination mint receipt does not prove this payment.'),
+      bridge: current.bridge ? { ...current.bridge, status: 'verification_failed',
+        destinationTransactionHash: outcome.transactionHash, mintSubmission: undefined, retryAt: undefined, error: 'CCTP_MINT_REJECTED' } : current.bridge }));
+  }
+
+  private async patchBridge(id: string, token: string, change: Partial<PaymentBridgeState>) {
+    await this.patch(id, token, current => current.bridge
+      ? { ...current, bridge: { ...current.bridge, ...change }, retryAt: change.retryAt }
+      : current);
   }
 
   private async wait(id: string, token: string) {
@@ -231,12 +325,24 @@ export class PaymentWorker {
 
   private async retry(id: string, token: string, error: unknown) {
     if (error instanceof AppError && error.code === 'LEASE_LOST') return;
-    const code = error instanceof AppError ? error.code : 'UPSTREAM_UNAVAILABLE';
+    const failure = error instanceof AppError || error instanceof CctpError ? error : undefined;
+    const code = failure?.code ?? 'UPSTREAM_UNAVAILABLE';
+    const status = failure?.status ?? 500;
     this.report(id, code);
     await this.patch(id, token, current => {
+      if (current.status === 'bridging' && current.bridge) {
+        if (status < 500)
+          return { ...current, ...terminal('failed', error instanceof Error ? error.message : 'The CCTP transfer failed.'),
+            bridge: { ...current.bridge, status: 'failed', error: code, retryAt: undefined } };
+        const failures = (current.failures ?? 0) + 1;
+        const retryAt = this.now() + Math.min(MAX_RETRY_MS, POLL_MS * 2 ** Math.min(8, failures - 1));
+        return { ...current, failures, retryAt,
+          bridge: { ...current.bridge, failures, retryAt, error: code } };
+      }
       const journaled = !!(current.evaluation || current.registration || current.settlement);
-      if (!journaled && error instanceof AppError && error.status < 500)
-        return { ...current, ...terminal(code === 'REQUEST_EXPIRED' || code === 'POLICY_EXPIRED' ? 'expired' : 'failed', error.message) };
+      if (!journaled && failure && status < 500)
+        return { ...current, ...terminal(code === 'REQUEST_EXPIRED' || code === 'POLICY_EXPIRED' ? 'expired' : 'failed',
+          error instanceof Error ? error.message : 'The payment request failed.') };
       const failures = (current.failures ?? 0) + 1;
       const retryAt = this.now() + Math.min(MAX_RETRY_MS, POLL_MS * 2 ** Math.min(8, failures - 1));
       return { ...current, failures, retryAt };

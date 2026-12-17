@@ -1,6 +1,6 @@
 export * from './types.js';
 export { CCTP_REGISTRY_VERSION, STELLAR_CCTP_DOMAIN, STELLAR_TESTNET_CCTP_FORWARDER, STELLAR_TESTNET_USDC,
-  CCTP_TESTNET_ROUTES, getCctpRoute, requireCctpRoute } from './registry.js';
+  CCTP_TESTNET_ROUTES, getCctpRoute, requireCctpRoute, resolveCctpRoute } from './registry.js';
 export { normalizeDestinationRecipient, prepareDeposit, prepareWithdrawal, prepareStellarWithdrawalOperation } from './intent.js';
 export { createIrisClient, resolveSourceBurn, validateAttestation } from './iris.js';
 export { prepareDestinationMint, type CctpMintHandler } from './mint.js';

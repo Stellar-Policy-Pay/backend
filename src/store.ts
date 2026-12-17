@@ -40,13 +40,27 @@ export interface PasskeyRecord {
   retryAt?: number;
 }
 
+export type TelegramCommand = 'start' | 'help' | 'vault' | 'policy' | 'history' | 'stats' | 'activity' | 'request' | 'status' | 'balance' | 'requests';
+
 export interface TelegramUpdate {
   id: number;
   chatId: string;
-  command: 'start' | 'help' | 'vault' | 'policy' | 'history' | 'stats' | 'activity';
+  command: TelegramCommand;
+  args?: string;
   completedAt?: number;
   retryAt?: number;
   attempts?: number;
+}
+
+export interface TelegramWatch {
+  chatId: string;
+  owner: string;
+  paymentId: string;
+  lastStatus: string;
+  createdAt: number;
+  retryAt?: number;
+  failures?: number;
+  completedAt?: number;
 }
 
 export interface State {
@@ -64,6 +78,8 @@ export interface State {
   telegramLinks?: { owner: string; chatId: string }[];
   telegramUpdates?: TelegramUpdate[];
   telegramLease?: { token: string; expiresAt: number; updateId: number };
+  telegramWatches?: TelegramWatch[];
+  telegramWatchLease?: { token: string; expiresAt: number; paymentId: string };
   bridgeTransfers?: BridgeTransfer[];
   bridgeLease?: { token: string; expiresAt: number };
 }
@@ -85,6 +101,8 @@ export function prune(state: State, now: number): State {
     ...(state.telegramPairs ? { telegramPairs: state.telegramPairs.filter(item => item.expiresAt > now) } : {}),
     ...(state.telegramUpdates ? { telegramUpdates: state.telegramUpdates.filter(item =>
       item.completedAt === undefined || item.completedAt + DAY > now) } : {}),
+    ...(state.telegramWatches ? { telegramWatches: state.telegramWatches.filter(item =>
+      item.completedAt === undefined || item.completedAt + 7 * DAY > now) } : {}),
     ...(state.bridgeTransfers ? { bridgeTransfers: state.bridgeTransfers.filter(item =>
       item.status === 'awaiting_attestation' || item.status === 'minting' || item.createdAt + HISTORY_AGE > now) } : {}),
     payments: state.payments.filter(item => unresolved(item) || item.createdAt + HISTORY_AGE > now),

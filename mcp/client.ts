@@ -2,7 +2,8 @@ import { paymentRequestSchema } from "../src/payments.js";
 import { z } from "zod";
 import { amountSchema, recipientAddress } from "../src/domain.js";
 import { ERROR_HELP, explainError } from "../src/errors.js";
-import { paymentOutput, profileOutput, statsOutput, preflightOutput, configOutput } from "./schemas.js";
+import { balanceOutput, chainsOutput, configOutput, paymentOutput, preflightOutput, profileOutput,
+  safePolicyOutput, statsOutput } from "./schemas.js";
 
 export class AgentPayClientError extends Error {
   constructor(public readonly code: string, message: string, public readonly httpStatus?: number) {
@@ -86,7 +87,7 @@ export class AgentPayClient {
   private calls: readonly number[] = [];
   constructor(baseUrl: string, private readonly apiKey: string, options: ClientOptions = {}) {
     this.origin = validateOrigin(baseUrl);
-    if (!/^spp_[A-Za-z0-9_-]{43}$/.test(apiKey)) throw new AgentPayClientError("CONFIGURATION_REQUIRED", "Set AGENTPAY_API_KEY to an agent-scoped credential issued by the owner.");
+    if (!/^spp_(?:[A-Za-z0-9_-]{43}|[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)$/.test(apiKey)) throw new AgentPayClientError("CONFIGURATION_REQUIRED", "Set AGENTPAY_API_KEY to an agent-scoped credential issued by the owner.");
     this.fetcher = options.fetch ?? globalThis.fetch;
     this.now = options.now ?? Date.now;
   }
@@ -121,8 +122,18 @@ export class AgentPayClient {
   }
   async requestPayment(input: unknown) {
     const result = paymentRequestSchema.safeParse(input);
-    if (!result.success) throw new AgentPayClientError("INVALID_REQUEST", "Use a valid Stellar recipient, positive USDC amount, service, purpose, and a stable idempotency key.");
+    if (!result.success) throw new AgentPayClientError("INVALID_REQUEST", "Use a valid recipient for the selected chain, positive USDC amount, service, purpose, and a stable idempotency key.");
     return paymentResult(await this.call("/api/v1/payments", result.data));
+  }
+  async spend(input: unknown) {
+    const result = paymentRequestSchema.safeParse(input);
+    if (!result.success) throw new AgentPayClientError("INVALID_REQUEST", "Use a valid recipient for the selected chain, positive USDC amount, service, purpose, and a stable idempotency key.");
+    return paymentResult(await this.call("/api/v1/spend", result.data));
+  }
+  async recover(idempotencyKey: string) {
+    if (typeof idempotencyKey !== "string" || !idempotencyKey.trim() || idempotencyKey.length > 128)
+      throw new AgentPayClientError("INVALID_REQUEST", "Provide the original idempotency key (1-128 characters).");
+    return paymentResult(await this.call("/api/v1/requests/recover", { idempotencyKey }));
   }
   async history(limit = 20) {
     if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw new AgentPayClientError("INVALID_REQUEST", "History limit must be between 1 and 100.");
@@ -136,13 +147,33 @@ export class AgentPayClient {
   async policy() {
     return (await this.profile()).policy;
   }
+  async safePolicy() {
+    return safePolicyOutput.parse(await this.call("/api/v1/policy"));
+  }
+  async balance() {
+    return balanceOutput.parse(await this.call("/api/v1/balance"));
+  }
+  async chains() {
+    return chainsOutput.parse(await this.call("/api/v1/chains"));
+  }
   async stats() {
     return statsOutput.parse(await this.call("/api/v1/stats"));
   }
   async preflight(input: unknown) {
     const parsed = preflightSchema.safeParse(input);
-    if (!parsed.success) throw new AgentPayClientError("INVALID_REQUEST", "Provide a Stellar recipient and a positive USDC amount with at most seven decimals.");
+    if (!parsed.success) throw new AgentPayClientError("INVALID_REQUEST", "Provide a recipient, optional destination chain, and a positive USDC amount with at most seven decimals.");
     return preflightOutput.parse(await this.call("/api/v1/payments/preflight", parsed.data));
+  }
+  async explorerList(limit = 50, query?: string) {
+    if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw new AgentPayClientError("INVALID_REQUEST", "Explorer limit must be between 1 and 100.");
+    const suffix = query ? "&q=" + encodeURIComponent(query) : "";
+    const data = await this.call("/api/explorer/requests?limit=" + limit + suffix);
+    if (!Array.isArray(data)) throw new AgentPayClientError("INVALID_RESPONSE", "AgentPay returned an invalid explorer response.");
+    return data;
+  }
+  async explorerGet(id: string) {
+    if (!REQUEST_ID.test(id)) throw new AgentPayClientError("INVALID_REQUEST", "Use the 32-byte hexadecimal request ID.");
+    return this.call("/api/explorer/requests/" + id);
   }
   async config() {
     return configOutput.parse(await this.call("/api/config"));
@@ -152,4 +183,21 @@ export class AgentPayClient {
   }
 }
 
-const preflightSchema = z.strictObject({ recipient: recipientAddress, amount: amountSchema });
+const recipientText = z.string().trim().min(1).max(200);
+const optionalChain = z.union([z.string().trim().min(1).max(80), z.number().int().nonnegative()]).optional();
+const preflightSchema = z.strictObject({
+  recipient: recipientText.optional(),
+  destination_address: recipientText.optional(),
+  destinationAddress: recipientText.optional(),
+  amount: amountSchema,
+  destination_chain: optionalChain,
+  destination_chain_id: optionalChain,
+  destinationChainId: optionalChain,
+}).superRefine((value, ctx) => {
+  const recipient = value.recipient ?? value.destination_address ?? value.destinationAddress;
+  if (!recipient) ctx.addIssue({ code: "custom", path: ["recipient"], message: "A recipient or destination address is required." });
+  const chain = value.destination_chain ?? value.destination_chain_id ?? value.destinationChainId;
+  if (recipient && (chain === undefined || (typeof chain === "string" && chain.trim().toLowerCase() === "stellar")) &&
+      !recipientAddress.safeParse(recipient).success)
+    ctx.addIssue({ code: "custom", path: ["recipient"], message: "Enter a Stellar G or C address when paying on Stellar." });
+});

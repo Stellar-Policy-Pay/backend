@@ -1,6 +1,9 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { Networks, StrKey } from '@stellar/stellar-sdk';
 import { z } from 'zod';
+import { getCctpRoute, resolveCctpRoute, STELLAR_CCTP_DOMAIN } from './bridge/registry.js';
+import { normalizeDestinationRecipient } from './bridge/intent.js';
+import type { CctpIntent, CctpMintSubmission, CctpVerifiedAttestation } from './bridge/types.js';
 import type { X402Checkout } from './x402.js';
 
 export const NETWORK = 'stellar:testnet';
@@ -9,10 +12,10 @@ export const USDC_CONTRACT = 'CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHM
 export const USDC_ISSUER = 'GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5';
 export const MAX_UNITS = 9_223_372_036_854_775_807n;
 const UNITS_PER_USDC = 10_000_000n;
-const PENDING_STATUS: ReadonlySet<string> = new Set(['queued', 'evaluating', 'awaiting_finality', 'approved', 'executing', 'awaiting_settlement']);
+const PENDING_STATUS: ReadonlySet<string> = new Set(['queued', 'evaluating', 'awaiting_finality', 'approved', 'executing', 'bridging', 'awaiting_settlement']);
 
 export class AppError extends Error {
-  constructor(readonly code: string, message: string, readonly status = 400) {
+  constructor(readonly code: string, message: string, readonly status = 400, readonly retryAfterSeconds?: number) {
     super(message);
   }
 }
@@ -69,6 +72,10 @@ export const policyShape = {
   lifetime: amountSchema,
   validUntil: z.iso.datetime({ offset: true }),
   recipients: z.array(recipientAddress).min(1).max(64).refine(recipients => new Set(recipients).size === recipients.length, 'Each recipient must be unique.'),
+  destinations: z.array(z.union([
+    z.string().trim().min(3).max(320),
+    z.strictObject({ chain: z.union([z.string().trim().min(1).max(80), z.number().int().nonnegative()]), address: z.string().trim().min(1).max(160) }),
+  ])).max(64).optional(),
 };
 
 export interface OnChainPolicy {
@@ -81,8 +88,44 @@ export interface OnChainPolicy {
   recipients: string[];
 }
 
+export interface CrossChainDestination {
+  domain: number;
+  chain: string;
+  label: string;
+  family: string;
+  address: string;
+  bytes32: string;
+}
+
 export interface Policy extends OnChainPolicy {
   mandate: string;
+  destinations?: CrossChainDestination[];
+}
+
+export function parseDestination(raw: string | { chain: string | number; address: string }): CrossChainDestination {
+  let chain: string | number;
+  let address: string;
+  if (typeof raw === 'string') {
+    const separator = raw.indexOf(':');
+    if (separator <= 0 || separator === raw.length - 1)
+      throw new AppError('INVALID_DESTINATION', 'Write each cross-chain destination as chain:address, for example base-sepolia:0x…');
+    chain = raw.slice(0, separator).trim();
+    address = raw.slice(separator + 1).trim();
+  } else {
+    chain = raw.chain;
+    address = raw.address;
+  }
+  const route = resolveCctpRoute(chain);
+  if (!route)
+    throw new AppError('INVALID_DESTINATION', `Unknown CCTP testnet chain "${String(chain)}". Use a supported chain slug such as base-sepolia, ethereum-sepolia, solana-devnet, or a CCTP domain id.`);
+  if (route.domain === STELLAR_CCTP_DOMAIN)
+    throw new AppError('INVALID_DESTINATION', 'Add Stellar recipients in the Stellar recipients list, not the cross-chain destinations list.');
+  try {
+    const recipient = normalizeDestinationRecipient(route.domain, address);
+    return { domain: route.domain, chain: route.slug, label: route.label, family: route.family, address: recipient.address, bytes32: recipient.bytes32 };
+  } catch {
+    throw new AppError('INVALID_DESTINATION', `Enter a valid ${route.label} address for the ${route.slug} destination.`);
+  }
 }
 
 export function parsePolicy(raw: unknown, now: number): Policy {
@@ -98,8 +141,11 @@ export function parsePolicy(raw: unknown, now: number): Policy {
     throw new AppError('INVALID_BUDGET', 'The daily budget must be between the per-payment limit and the weekly budget.');
   if (validUntil * 1000 <= now)
     throw new AppError('INVALID_EXPIRY', 'The mandate expiry must be in the future.');
+  const destinations = fields.destinations?.map(parseDestination);
+  if (destinations?.some((item, index) => destinations.findIndex(other => other.domain === item.domain && other.bytes32 === item.bytes32) !== index))
+    throw new AppError('INVALID_DESTINATION', 'Each cross-chain destination must be unique.');
   return { mandate: fields.mandate, mandateHash: hashText(fields.mandate), perPaymentUnits, weeklyUnits, lifetimeUnits,
-    ...(dailyUnits ? { dailyUnits } : {}), validUntil, recipients: fields.recipients };
+    ...(dailyUnits ? { dailyUnits } : {}), validUntil, recipients: fields.recipients, ...(destinations?.length ? { destinations } : {}) };
 }
 
 export function samePolicy(local: OnChainPolicy, remote: OnChainPolicy): boolean {
@@ -109,6 +155,13 @@ export function samePolicy(local: OnChainPolicy, remote: OnChainPolicy): boolean
     local.recipients.every((recipient, i) => recipient === remote.recipients[i]);
 }
 
+export function sameDestinations(local: CrossChainDestination[] | undefined, remote: Array<{ domain: number; recipient: string }> | undefined): boolean {
+  if (remote === undefined) return !local?.length;
+  const expected = local ?? [];
+  if (expected.length !== remote.length) return false;
+  return expected.every(item => remote.some(entry => entry.domain === item.domain && entry.recipient.toLowerCase() === item.bytes32.toLowerCase()));
+}
+
 export interface Vault {
   id: string;
   name: string;
@@ -116,6 +169,14 @@ export interface Vault {
   policy: Policy;
   policyVersion: number;
   keyDigest?: string;
+  keyBinding?: {
+    type: 'signed' | 'legacy';
+    issuedAt?: number;
+    expiresAt?: number;
+    policyVersion?: number;
+    settlementChain?: string;
+    token?: string;
+  };
   status?: 'active' | 'paused' | 'revoked';
 }
 
@@ -133,12 +194,13 @@ export interface VaultSnapshot {
   weeklySpent: string;
   totalSpent: string;
   balance: string;
+  bridgeDestinations?: Array<{ domain: number; recipient: string }>;
 }
 
 export const verdictSchema = z.enum(['approved', 'rejected', 'needs_information']);
 export type Verdict = z.infer<typeof verdictSchema>;
 export type PaymentStatus = 'queued' | 'evaluating' | 'awaiting_finality' | 'approved' | 'executing' |
-  'awaiting_settlement' | Verdict | 'expired' | 'failed' | 'settled' | 'verification_failed';
+  'bridging' | 'awaiting_settlement' | Verdict | 'expired' | 'failed' | 'settled' | 'verification_failed';
 
 export interface StellarJournal {
   hash: string;
@@ -192,18 +254,81 @@ export interface Payment {
   x402RecoveryCursor?: X402RecoveryCursor;
   retryAt?: number;
   failures?: number;
+  destinationChain?: string;
+  destinationLabel?: string;
+  destinationFamily?: string;
+  destinationDomain?: number;
+  mintRecipient?: string;
+  maxFeeUnits?: string;
+  denialCode?: string;
+  bridge?: PaymentBridgeState;
+}
+
+export interface PaymentBridgeState {
+  transferId: string;
+  sourceDomain: number;
+  destinationDomain: number;
+  destinationChain: string;
+  destinationLabel: string;
+  destinationFamily: string;
+  destinationAddress: string;
+  amountUnits: string;
+  maxFeeUnits: string;
+  netAmountUnits?: string;
+  intent: CctpIntent;
+  status: 'awaiting_source' | 'awaiting_attestation' | 'minting' | 'complete' | 'failed' | 'verification_failed';
+  sourceTransactionHash?: string;
+  destinationTransactionHash?: string;
+  attestation?: CctpVerifiedAttestation;
+  mintSubmission?: CctpMintSubmission;
+  error?: string;
+  retryAt?: number;
+  failures?: number;
 }
 
 export const pending = (status: PaymentStatus) => PENDING_STATUS.has(status);
 export const unresolved = (payment: Payment) => pending(payment.status) || !!payment.registration || !!payment.evaluation || !!payment.settlement;
 export const policyKey = (p: Pick<Payment, 'vaultId' | 'policyVersion'>) => `${p.vaultId}:${p.vaultId}:${p.policyVersion}`;
 
+function explorerFor(domain: number | undefined, hash: string | undefined) {
+  if (!hash) return undefined;
+  const route = getCctpRoute(domain ?? STELLAR_CCTP_DOMAIN);
+  return route?.transactionExplorer.replace('{hash}', encodeURIComponent(hash));
+}
+
 export function paymentView(payment: Payment, showReason = true) {
   const { id, vaultId, recipient, amountUnits, service, purpose, policyVersion, status, decision, genlayerHash, transactionHash, reason } = payment;
+  const destinationDomain = payment.destinationDomain ?? STELLAR_CCTP_DOMAIN;
+  const destinationRoute = getCctpRoute(destinationDomain);
+  const sourceHash = payment.bridge?.sourceTransactionHash ?? transactionHash;
+  const destinationHash = payment.bridge?.destinationTransactionHash;
+  const sourceExplorerUrl = explorerFor(STELLAR_CCTP_DOMAIN, sourceHash);
+  const destinationExplorerUrl = explorerFor(destinationDomain, destinationHash);
+  const denialCode = payment.denialCode ?? (payment.status === 'rejected' ? 'POLICY_REJECTED' : undefined);
   return {
     id, vaultId, treasuryId: vaultId, agentId: vaultId, recipient, amount: displayAmount(amountUnits), amountUnits,
     service, purpose, policyVersion, status, decision, genlayerHash, transactionHash,
+    destinationDomain, destinationChain: payment.destinationChain ?? 'stellar-testnet',
+    destinationLabel: payment.destinationLabel ?? 'Stellar Testnet', destinationFamily: payment.destinationFamily ?? 'stellar',
+    destinationAddress: recipient, ...(payment.mintRecipient ? { mintRecipient: payment.mintRecipient } : {}),
+    paid: status === 'settled',
+    ...(denialCode ? { denialCode } : {}),
+    route: { sourceDomain: STELLAR_CCTP_DOMAIN, sourceChain: 'stellar-testnet', destinationDomain,
+      destinationChain: payment.destinationChain ?? 'stellar-testnet', destinationLabel: payment.destinationLabel ?? 'Stellar Testnet',
+      destinationFamily: payment.destinationFamily ?? (destinationRoute?.family ?? 'stellar') },
+    ...(sourceExplorerUrl ? { sourceExplorerUrl, explorerUrl: destinationExplorerUrl ?? sourceExplorerUrl } : {}),
+    ...(destinationExplorerUrl ? { destinationExplorerUrl } : {}),
+    ...(payment.bridge ? { bridge: {
+      status: payment.bridge.status, transferId: payment.bridge.transferId,
+      sourceTransactionHash: payment.bridge.sourceTransactionHash, destinationTransactionHash: payment.bridge.destinationTransactionHash,
+      amountUnits: payment.bridge.amountUnits, maxFeeUnits: payment.bridge.maxFeeUnits,
+      ...(payment.bridge.netAmountUnits ? { netAmountUnits: payment.bridge.netAmountUnits } : {}),
+      ...(payment.bridge.error ? { error: payment.bridge.error } : {}),
+      ...(explorerFor(STELLAR_CCTP_DOMAIN, payment.bridge.sourceTransactionHash) ? { sourceExplorerUrl: explorerFor(STELLAR_CCTP_DOMAIN, payment.bridge.sourceTransactionHash) } : {}),
+      ...(explorerFor(destinationDomain, payment.bridge.destinationTransactionHash) ? { destinationExplorerUrl: explorerFor(destinationDomain, payment.bridge.destinationTransactionHash) } : {}),
+    } } : {}),
     createdAt: new Date(payment.createdAt).toISOString(), expiresAt: new Date(payment.expiresAt).toISOString(),
     ...(showReason && reason ? { reason } : {}),
+    pollUrl: `/api/v1/requests/${id}`,
   };
 }

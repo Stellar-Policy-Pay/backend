@@ -1,5 +1,5 @@
 import { Address, nativeToScVal, scValToNative, StrKey, xdr } from '@stellar/stellar-sdk';
-import { MAX_UNITS, USDC_CONTRACT, USDC_ISSUER, type OnChainPolicy, type Payment, type VaultSnapshot } from './domain.js';
+import { MAX_UNITS, USDC_CONTRACT, USDC_ISSUER, type CrossChainDestination, type OnChainPolicy, type Payment, type VaultSnapshot } from './domain.js';
 
 export const address = (value: string) => new Address(value).toScVal();
 export const i128 = (units: string) => nativeToScVal(BigInt(units), { type: 'i128' });
@@ -17,6 +17,23 @@ export function policyScVal(policy: OnChainPolicy) {
   };
   // Soroban contracttype structs encode fields as a map of ordered symbols.
   return xdr.ScVal.scvMap(Object.entries(fields).map(([name, val]) => new xdr.ScMapEntry({ key: xdr.ScVal.scvSymbol(name), val })));
+}
+
+export function bridgeDestinationsScVal(
+  destinations: readonly (CrossChainDestination | { domain: number; bytes32?: string; recipient?: string })[] = [],
+) {
+  return xdr.ScVal.scvVec(destinations.map(destination => {
+    const recipient = 'bytes32' in destination && destination.bytes32
+      ? destination.bytes32
+      : 'recipient' in destination
+        ? destination.recipient
+        : undefined;
+    if (!recipient) throw new Error('Bridge destination is missing a bytes32 recipient.');
+    return xdr.ScVal.scvMap([
+      new xdr.ScMapEntry({ key: xdr.ScVal.scvSymbol('domain'), val: xdr.ScVal.scvU32(destination.domain) }),
+      new xdr.ScMapEntry({ key: xdr.ScVal.scvSymbol('recipient'), val: bytes32(recipient) }),
+    ]);
+  }));
 }
 
 function readScMap(value: xdr.ScVal) {
@@ -68,6 +85,14 @@ function readBool(value: xdr.ScVal): boolean {
   return value.value;
 }
 
+function readBridgeDestinations(value: xdr.ScVal) {
+  if (value.type !== 'scvVec' || !value.value) throw new Error('Invalid Soroban bridge destination list.');
+  return value.value.map(entry => {
+    const field = readScMap(entry);
+    return { domain: readU32(field('domain')), recipient: readBytes32(field('recipient')) };
+  });
+}
+
 export function decodeSnapshot(value: xdr.ScVal): VaultSnapshot {
   const field = readScMap(value);
   const policyField = readScMap(field('policy'));
@@ -88,6 +113,7 @@ export function decodeSnapshot(value: xdr.ScVal): VaultSnapshot {
     ...(policy.dailyUnits ? { day: readU64(field('day')), dailySpent: readAmount(field('daily_spent')) } : {}),
     week: readU64(field('week')), weeklySpent: readAmount(field('weekly_spent')), totalSpent: readAmount(field('total_spent')),
     balance: readAmount(field('balance')),
+    ...(field.has('bridge_destinations') ? { bridgeDestinations: readBridgeDestinations(field('bridge_destinations')) } : {}),
   };
 }
 
@@ -131,5 +157,23 @@ export function verifiesPayout(events: readonly xdr.ContractEvent[], payment: Pa
     return readU32(field('policy_version')) === payment.policyVersion && readAddress(field('recipient')) === payment.recipient &&
       readAmount(field('amount')) === payment.amountUnits && readAmount(transfer.body.value.data) === payment.amountUnits &&
       readBytes32(field('request_hash')) === payment.requestHash && readBytes32(field('decision_ref')) === payment.genlayerHash;
+  } catch { return false; }
+}
+
+export function verifiesBridgePayout(events: readonly xdr.ContractEvent[], payment: Payment): boolean {
+  try {
+    const payouts = events.filter(event => eventMatches(event, payment.vaultId, 'bridge_paid'));
+    const [payout] = payouts;
+    if (!payout || payouts.length !== 1) return false;
+    const [_, id] = payout.body.value.topics;
+    if (payout.body.value.topics.length !== 2 || !id || readBytes32(id) !== payment.id) return false;
+    const field = readScMap(payout.body.value.data);
+    return readU32(field('policy_version')) === payment.policyVersion &&
+      readU32(field('destination_domain')) === payment.destinationDomain &&
+      readBytes32(field('mint_recipient')) === payment.mintRecipient &&
+      readAmount(field('amount')) === payment.amountUnits &&
+      readAmount(field('max_fee')) === payment.maxFeeUnits &&
+      readBytes32(field('request_hash')) === payment.requestHash &&
+      readBytes32(field('decision_ref')) === payment.genlayerHash;
   } catch { return false; }
 }

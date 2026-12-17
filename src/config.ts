@@ -47,9 +47,12 @@ export function readConfig(env: NodeJS.ProcessEnv) {
   const wasmHash = variable('SPP_TREASURY_WASM_HASH');
   const sponsorSecret = env.SPP_STELLAR_SPONSOR_SECRET?.trim() || undefined;
   const vaultV2WasmHash = env.SPP_VAULT_V2_WASM_HASH?.trim() || undefined;
+  const vaultV3WasmHash = env.SPP_VAULT_V3_WASM_HASH?.trim() || undefined;
   const sponsorFeeLimit = feeLimit(env.SPP_SPONSOR_FEE_LIMIT_STROOPS, 'SPP_SPONSOR_FEE_LIMIT_STROOPS');
   if (!StrKey.isValidEd25519SecretSeed(executorSecret)) throw new ConfigError('SPP_EXECUTOR_SECRET must be a Stellar secret seed.');
   if (!/^(?:0x)?[a-f0-9]{64}$/i.test(wasmHash)) throw new ConfigError('SPP_TREASURY_WASM_HASH must be a 32-byte hex hash.');
+  if (vaultV3WasmHash && !/^(?:0x)?[a-f0-9]{64}$/i.test(vaultV3WasmHash))
+    throw new ConfigError('SPP_VAULT_V3_WASM_HASH must be a 32-byte hex hash.');
   if (sponsorSecret && (!StrKey.isValidEd25519SecretSeed(sponsorSecret) || sponsorSecret === executorSecret))
     throw new ConfigError('SPP_STELLAR_SPONSOR_SECRET must be a separate Stellar secret seed.');
   if (!!sponsorSecret !== !!vaultV2WasmHash || (vaultV2WasmHash && !/^(?:0x)?[a-f0-9]{64}$/i.test(vaultV2WasmHash)))
@@ -76,12 +79,14 @@ export function readConfig(env: NodeJS.ProcessEnv) {
   return {
     appOrigin: app.origin,
     frontendProxyToken,
+    apiKeySecret: env.SPP_API_KEY_SECRET?.trim() || executorSecret,
     host: variable('SPP_HOST', '127.0.0.1'),
     port,
     mongo: { uri, database, collection },
     stellar: { rpcUrl, publicRpcUrl: publicRpc.href,
       executorSecret, wasmHash: normalizeWasmHash(wasmHash), sponsorSecret,
-      vaultV2WasmHash: vaultV2WasmHash ? normalizeWasmHash(vaultV2WasmHash) : undefined, sponsorFeeLimit },
+      vaultV2WasmHash: vaultV2WasmHash ? normalizeWasmHash(vaultV2WasmHash) : undefined,
+      vaultV3WasmHash: vaultV3WasmHash ? normalizeWasmHash(vaultV3WasmHash) : undefined, sponsorFeeLimit },
     genlayer: { rpcUrl: webUrl('SPP_GENLAYER_RPC_URL', 'https://studio.genlayer.com/api').href, privateKey, contract },
     cctp, telegram, githubWake: readGitHubWakeConfig(env),
     merchant: merchantRecipient ? { recipient: merchantRecipient, facilitatorApiKey } : undefined,
@@ -107,8 +112,25 @@ function bridgeConfig(env: NodeJS.ProcessEnv, rpcUrl: string, executorSecret: st
     throw new ConfigError('Configure a 32-byte SPP_CCTP_EVM_RELAYER_KEY and SPP_CCTP_EVM_RPC_URLS together.');
   const evm = rawRpc ? parseEvmRpc(rawRpc, evmKey as Hex) : [];
   const mintFeeLimit = feeLimit(env.SPP_CCTP_STELLAR_MINT_FEE_LIMIT_STROOPS, 'SPP_CCTP_STELLAR_MINT_FEE_LIMIT_STROOPS');
+  const oneShotRaw = env.SPP_CCTP_1SHOT_URL?.trim();
+  const oneShotEnabled = ['1', 'true', 'yes'].includes((env.SPP_CCTP_1SHOT_ENABLED ?? '').trim().toLowerCase());
+  let oneShot: CctpRelayerSettings['oneShot'];
+  if (oneShotEnabled || oneShotRaw) {
+    try {
+      const parsed = new URL(oneShotRaw || 'https://relayer.1shotapi.dev/relayers');
+      if (parsed.protocol !== 'https:' && !(parsed.protocol === 'http:' && ['localhost', '127.0.0.1'].includes(parsed.hostname)))
+        throw new Error('invalid protocol');
+      const delegationSecret = env.SPP_CCTP_1SHOT_DELEGATION_SECRET?.trim();
+      if (delegationSecret && (delegationSecret.length < 10 || delegationSecret.length > 1024))
+        throw new ConfigError('SPP_CCTP_1SHOT_DELEGATION_SECRET must be between 10 and 1024 characters.');
+      oneShot = { url: parsed.href, ...(delegationSecret ? { delegationSecret } : {}) };
+    } catch (error) {
+      if (error instanceof ConfigError) throw error;
+      throw new ConfigError('SPP_CCTP_1SHOT_URL must be an HTTPS relayer endpoint.');
+    }
+  }
   const relayer: CctpRelayerSettings = { ...(stellarSecret ? { stellar: { rpcUrl, secret: stellarSecret, feeLimit: mintFeeLimit } } : {}),
-    evm, solana: solanaConfig(env), aptos: aptosConfig(env), starknet: starknetConfig(env) };
+    evm, ...(oneShot ? { oneShot } : {}), solana: solanaConfig(env), aptos: aptosConfig(env), starknet: starknetConfig(env) };
   return { relayer, directions };
 }
 

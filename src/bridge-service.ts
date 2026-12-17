@@ -122,6 +122,16 @@ export class BridgeTransfers {
     })) };
   }
 
+  spendReady(domain: number) {
+    return domain !== STELLAR_CCTP_DOMAIN && this.ready(STELLAR_CCTP_DOMAIN, domain);
+  }
+
+  async quoteSpend(destinationDomain: number, amount6: string): Promise<CctpQuote> {
+    if (!this.spendReady(destinationDomain))
+      throw new AppError('CCTP_ROUTE_UNAVAILABLE', 'Cross-chain agent payments to this destination are not enabled.', 409);
+    return this.options.iris.quoteStandard(STELLAR_CCTP_DOMAIN, destinationDomain, amount6);
+  }
+
   async list(owner: string, vaultId: string) {
     const state = await this.store.read();
     ownedVault(state, owner, vaultId);

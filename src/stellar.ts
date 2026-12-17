@@ -4,7 +4,8 @@ import {
   hash, Operation, rpc, xdr,
 } from '@stellar/stellar-sdk';
 import { AppError, NETWORK, NETWORK_PASSPHRASE, USDC_CONTRACT, USDC_ISSUER, type Payment, type StellarJournal } from './domain.js';
-import { address, bytes32, decodeSnapshot, i128, policyScVal, verifiesPayout } from './stellar-xdr.js';
+import { address, bridgeDestinationsScVal, bytes32, decodeSnapshot, i128, policyScVal, verifiesBridgePayout, verifiesPayout } from './stellar-xdr.js';
+import { STELLAR_CCTP_DOMAIN } from './bridge/registry.js';
 import { passkeyConstructor, PASSKEY_WASM_HASH, preparedOwnerEntry, verifyOwnerEntry } from './stellar-sponsor.js';
 import type { OwnerChain, OwnerIntent, OwnerPreparation, PasskeyChain, Settlement, StellarConfig } from './stellar-port.js';
 import { x402ApprovalSignature } from './x402.js';
@@ -31,6 +32,7 @@ interface Options {
   executorSecret: string;
   wasmHash: string;
   vaultV2WasmHash?: string;
+  vaultV3WasmHash?: string;
   sponsorSecret?: string;
   sponsorFeeLimit?: bigint;
   now?: () => number;
@@ -67,6 +69,41 @@ function buildTx(account: Account, operation: xdr.Operation, maxTime: number) {
     .addOperation(operation).setTimebounds(0, maxTime).build();
 }
 
+function simulationFailure(simulation: { error?: string; events?: unknown[] }): AppError {
+  const diagnostic = JSON.stringify(simulation.events ?? []);
+  const text = `${simulation.error ?? ''} ${diagnostic}`;
+  const contractCode = /Error\(Contract,\s*#(\d+)\)/i.exec(text)?.[1] ?? /contract error.*?(\d+)/i.exec(text)?.[1];
+  if (contractCode) {
+    const mapped: Record<string, [string, string, number]> = {
+      '2': ['VAULT_INACTIVE', 'The vault is inactive or revoked.', 409],
+      '3': ['VAULT_INACTIVE', 'The vault is paused.', 409],
+      '4': ['POLICY_CHANGED', 'The on-chain policy version is stale. Read the policy and retry with the current version.', 409],
+      '5': ['POLICY_EXPIRED', 'The payment or mandate expiry has passed.', 409],
+      '6': ['RECIPIENT_DENIED', 'The recipient is outside the mandate allowlist.', 409],
+      '7': ['INVALID_AMOUNT', 'The vault rejected the CCTP amount or fee.', 409],
+      '8': ['PAYMENT_LIMIT', 'The amount exceeds the per-payment limit.', 409],
+      '9': ['WEEKLY_BUDGET', 'The available weekly budget is too low.', 409],
+      '10': ['LIFETIME_BUDGET', 'The available lifetime budget is too low.', 409],
+      '11': ['ALREADY_PAID', 'This request ID was already paid on-chain.', 409],
+      '12': ['POLICY_CHANGED', 'The vault has exhausted its policy version counter.', 409],
+      '13': ['DAILY_BUDGET', 'The available daily budget is too low.', 409],
+      '14': ['INVALID_DESTINATION', 'The vault rejected this CCTP destination or amount precision.', 409],
+      '15': ['ALREADY_BRIDGED', 'This bridge transfer identifier was already used on-chain.', 409],
+      '16': ['INVALID_PAYMENT_AUTHORIZATION', 'The vault rejected the signed payment authorization.', 409],
+      '17': ['DESTINATION_DENIED', 'This cross-chain destination is not in the vault policy allowlist.', 409],
+    };
+    const known = mapped[contractCode];
+    if (known) return new AppError(known[0], known[1], known[2]);
+  }
+  if (/trustline|trust line|asset.*not.*found|no.*asset|missing.*asset/i.test(text))
+    return new AppError('RECIPIENT_TRUSTLINE_MISSING', 'The recipient cannot hold Circle USDC yet. Add a USDC trustline before retrying.', 409);
+  if (/underfunded|insufficient|balance.*low/i.test(text))
+    return new AppError('INSUFFICIENT_FUNDS', 'The vault does not have enough USDC for this payment and network fee.', 409);
+  if (/account.*not.*found|not funded/i.test(text))
+    return new AppError('RECIPIENT_NOT_FUNDED', 'The Stellar account does not exist on Testnet.', 409);
+  return new AppError('STELLAR_SIMULATION_FAILED', 'Stellar could not simulate this transaction. Check the vault state, policy version, and USDC trustline before retrying.', 409);
+}
+
 function contractId(owner: string, salt: Uint8Array) {
   const contractIdPreimage = xdr.ContractIdPreimage.contractIdPreimageFromAddress(new xdr.ContractIdPreimageFromAddress({
     address: new Address(owner).toScAddress(), salt,
@@ -75,14 +112,18 @@ function contractId(owner: string, salt: Uint8Array) {
   return StrKey.encodeContract(hash(preimage.toXdr()));
 }
 
-function ownerOperation(owner: string, executor: string, wasmHash: Uint8Array, intent: OwnerIntent, v2: boolean): { operation: xdr.Operation; vaultId: string } {
+function ownerOperation(owner: string, executor: string, wasmHash: Uint8Array, intent: OwnerIntent,
+  setupVersion: 1 | 2 | 3): { operation: xdr.Operation; vaultId: string } {
   if (intent.type === 'setup') {
     const salt = randomBytes(32);
+    const constructorArgs: xdr.ScVal[] = [
+      address(owner), address(executor), address(USDC_CONTRACT), policyScVal(intent.policy),
+    ];
+    if (setupVersion >= 2) constructorArgs.push(address(CCTP_MESSENGER));
+    if (setupVersion >= 3) constructorArgs.push(bridgeDestinationsScVal(intent.policy.destinations));
     return {
       vaultId: contractId(owner, salt),
-      operation: Operation.createCustomContract({ address: new Address(owner), wasmHash, salt,
-        constructorArgs: [address(owner), address(executor), address(USDC_CONTRACT), policyScVal(intent.policy),
-          ...(v2 ? [address(CCTP_MESSENGER)] : [])] }),
+      operation: Operation.createCustomContract({ address: new Address(owner), wasmHash, salt, constructorArgs }),
     };
   }
   const { vaultId } = intent;
@@ -94,7 +135,9 @@ function ownerOperation(owner: string, executor: string, wasmHash: Uint8Array, i
     bytes32(intent.transferId), i128(intent.amountUnits), xdr.ScVal.scvU32(intent.destinationDomain), bytes32(intent.mintRecipient),
     i128(intent.maxFeeUnits), xdr.ScVal.scvU64(BigInt(intent.validUntil))) };
   const version = xdr.ScVal.scvU32(intent.expectedVersion);
-  if (intent.type === 'configure') return { vaultId, operation: vault.call('configure', version, policyScVal(intent.policy)) };
+  if (intent.type === 'configure') return { vaultId, operation: intent.v3
+    ? vault.call('configure_v3', version, policyScVal(intent.policy), bridgeDestinationsScVal(intent.policy.destinations))
+    : vault.call('configure', version, policyScVal(intent.policy)) };
   if (intent.type === 'rotate_executor') return { vaultId, operation: vault.call('rotate_executor', version, address(intent.executor)) };
   return { vaultId, operation: vault.call(intent.type, version) };
 }
@@ -124,6 +167,7 @@ export function createStellar(options: Options, client?: StellarRpc): Stellar {
   const sponsor = options.sponsorSecret ? Keypair.fromSecret(options.sponsorSecret) : undefined;
   const sponsorFeeLimit = options.sponsorFeeLimit ?? 1_000_000_000n;
   const vaultV2 = options.vaultV2WasmHash ? Buffer.from(options.vaultV2WasmHash.replace(/^0x/, ''), 'hex') : undefined;
+  const vaultV3 = options.vaultV3WasmHash ? Buffer.from(options.vaultV3WasmHash.replace(/^0x/, ''), 'hex') : undefined;
   if (!/^(?:0x)?[0-9a-fA-F]{64}$/.test(wasmHash)) throw new Error('SPP_TREASURY_WASM_HASH must be a 32-byte hex hash.');
   const uploaded = Buffer.from(wasmHash.replace(/^0x/, ''), 'hex');
   const config: StellarConfig = { network: NETWORK, networkPassphrase: NETWORK_PASSPHRASE, rpcUrl: options.publicRpcUrl || PUBLIC_RPC_URL,
@@ -149,6 +193,7 @@ export function createStellar(options: Options, client?: StellarRpc): Stellar {
     const simulation = await server.simulateTransaction(raw, undefined, authMode);
     if (rpc.Api.isSimulationRestore(simulation))
       throw new AppError('STELLAR_RESTORATION_REQUIRED', 'Restore the archived Stellar ledger entries before submitting this transaction.', 409);
+    if (rpc.Api.isSimulationError(simulation)) throw simulationFailure(simulation);
     if (!rpc.Api.isSimulationSuccess(simulation) || !simulation.result)
       throw new AppError('STELLAR_SIMULATION_FAILED', 'Stellar could not simulate this transaction. Check the current vault state and USDC trustlines.', 409);
     if (!authMode && simulation.result.auth.some(entry => entry.credentials.type !== 'sorobanCredentialsSourceAccount'))
@@ -186,13 +231,17 @@ export function createStellar(options: Options, client?: StellarRpc): Stellar {
   }
 
   const chain: Stellar = {
-    config, executor,
+    config, executor, supportsV3: Boolean(vaultV3),
     async snapshot(vaultId) { return decodeSnapshot(await invokeRead(vaultId, 'snapshot')); },
     assertRecipientReady(recipient) { return assertRecipientReady(recipient); },
     async prepareOwner(owner, intent) {
       const v2 = StrKey.isValidContract(owner);
-      if (v2 && (!vaultV2 || !sponsor)) throw new AppError('PASSKEY_UNAVAILABLE', 'Sponsored Stellar vault actions are unavailable.', 503);
-      const { vaultId, operation } = ownerOperation(owner, executor, v2 ? vaultV2! : uploaded, intent, v2);
+      if (v2 && ((!vaultV2 && !vaultV3) || !sponsor))
+        throw new AppError('PASSKEY_UNAVAILABLE', 'Sponsored Stellar vault actions are unavailable.', 503);
+      const setupVersion: 1 | 2 | 3 = intent.type === 'setup'
+        ? (vaultV3 && (v2 || intent.policy.dailyUnits) ? 3 : v2 ? 2 : 1) : 1;
+      const setupWasm = setupVersion === 3 ? vaultV3! : v2 ? vaultV2! : uploaded;
+      const { vaultId, operation } = ownerOperation(owner, executor, setupWasm, intent, setupVersion);
       const deadline = Math.floor(now() / 1000) + OWNER_TIME_LIMIT;
       const maxTime = intent.type === 'bridge_withdraw' ? Math.min(deadline, intent.validUntil) : deadline;
       const { tx, preparedLedger, auth } = await prepare(v2 ? sponsor!.publicKey() : owner, operation, maxTime, v2 ? 'record' : undefined);
@@ -222,8 +271,13 @@ export function createStellar(options: Options, client?: StellarRpc): Stellar {
       const expiry = Math.floor(payment.expiresAt / 1000);
       if (expiry <= nowSeconds) throw new AppError('REQUEST_EXPIRED', 'Payment authorization expired.');
       const maxTime = Math.min(expiry, nowSeconds + PAYMENT_TIME_LIMIT);
-      const op = new Contract(payment.vaultId).call('pay', bytes32(payment.id), xdr.ScVal.scvU32(payment.policyVersion),
-        address(payment.recipient), i128(payment.amountUnits), xdr.ScVal.scvU64(BigInt(expiry)), bytes32(payment.requestHash), bytes32(payment.genlayerHash));
+      const crossChain = (payment.destinationDomain ?? STELLAR_CCTP_DOMAIN) !== STELLAR_CCTP_DOMAIN;
+      const op = crossChain
+        ? new Contract(payment.vaultId).call('bridge_pay', bytes32(payment.id), xdr.ScVal.scvU32(payment.policyVersion),
+          xdr.ScVal.scvU32(payment.destinationDomain!), bytes32(payment.mintRecipient!), i128(payment.amountUnits),
+          xdr.ScVal.scvU64(BigInt(expiry)), i128(payment.maxFeeUnits!), bytes32(payment.requestHash), bytes32(payment.genlayerHash))
+        : new Contract(payment.vaultId).call('pay', bytes32(payment.id), xdr.ScVal.scvU32(payment.policyVersion),
+          address(payment.recipient), i128(payment.amountUnits), xdr.ScVal.scvU64(BigInt(expiry)), bytes32(payment.requestHash), bytes32(payment.genlayerHash));
       const { tx, preparedLedger } = await prepare(executor, op, maxTime);
       tx.sign(signer);
       return { hash: txHash(tx), signedXdr: tx.toXDR(), maxTime, preparedLedger };
@@ -242,7 +296,12 @@ export function createStellar(options: Options, client?: StellarRpc): Stellar {
     },
     async inspectPayment(payment, journal) {
       const outcome = await inspect(journal);
-      if (outcome.status === 'confirmed') return verifiesPayout(receiptContractEvents(outcome.receipt), payment) ? 'settled' : 'verification_failed';
+      if (outcome.status === 'confirmed') {
+        const events = receiptContractEvents(outcome.receipt);
+        const verified = (payment.destinationDomain ?? STELLAR_CCTP_DOMAIN) !== STELLAR_CCTP_DOMAIN
+          ? verifiesBridgePayout(events, payment) : verifiesPayout(events, payment);
+        return verified ? 'settled' : 'verification_failed';
+      }
       if (outcome.status === 'no_matching_transaction') {
         const replay = await invokeRead(payment.vaultId, 'is_paid', bytes32(payment.id));
         return replay.type === 'scvBool' && !replay.value ? 'failed' : 'verification_failed';

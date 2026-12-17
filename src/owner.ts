@@ -1,7 +1,8 @@
 import { z } from 'zod';
 import { opaqueId } from './auth.js';
 import { AppError, accountAddress, amountSchema, amountUnits, displayAmount, hashText, parse, parsePolicy, paymentView, policyShape, vaultAddress,
-  samePolicy, secret, type StellarJournal, type Vault, type VaultSnapshot } from './domain.js';
+  sameDestinations, samePolicy, secret, type Policy, type StellarJournal, type Vault, type VaultSnapshot } from './domain.js';
+import { getCctpRoute } from './bridge/registry.js';
 import { assertVaultIdentity, ownedVault } from './payments.js';
 import { assertStorageCapacity, prune, sponsorBusy, type AtomicStore, type OwnerOperation, type State } from './store.js';
 import type { OwnerChain, OwnerIntent } from './stellar-port.js';
@@ -58,7 +59,8 @@ export class OwnerOperations {
     const vault = ownedVault(state, owner, initial.id);
     assertVaultIdentity(vault, snapshot);
     const textAvailable = snapshot.policy.mandateHash === vault.policy.mandateHash;
-    const synchronized = snapshot.policyVersion === vault.policyVersion && samePolicy(vault.policy, snapshot.policy);
+    const synchronized = snapshot.policyVersion === vault.policyVersion && samePolicy(vault.policy, snapshot.policy) &&
+      sameDestinations(vault.policy.destinations, snapshot.bridgeDestinations);
     return {
       agent: { vaultId, name: vault.name, status: statusOf(snapshot) },
       policy: {
@@ -67,6 +69,7 @@ export class OwnerOperations {
         perPayment: displayAmount(snapshot.policy.perPaymentUnits), weekly: displayAmount(snapshot.policy.weeklyUnits),
         ...(snapshot.policy.dailyUnits ? { daily: displayAmount(snapshot.policy.dailyUnits) } : {}),
         lifetime: displayAmount(snapshot.policy.lifetimeUnits), validUntil: new Date(snapshot.policy.validUntil * 1000).toISOString(),
+        destinations: destinationStrings(vault.policy, snapshot),
       },
       balance: displayAmount(snapshot.balance), weeklySpent: displayAmount(snapshot.weeklySpent), totalSpent: displayAmount(snapshot.totalSpent),
       ...(snapshot.dailySpent ? { dailySpent: displayAmount(snapshot.dailySpent) } : {}),
@@ -77,7 +80,7 @@ export class OwnerOperations {
   async setup(owner: string, input: unknown) {
     const { name, ...rawPolicy } = parse(setupSchema, input);
     const policy = parsePolicy(rawPolicy, this.now());
-    this.requireBudgetVersion(vaultAddress.safeParse(owner).success, policy.dailyUnits);
+    this.requireBudgetVersion(Boolean(this.stellar.supportsV3) || vaultAddress.safeParse(owner).success, policy.dailyUnits);
     if (owner === this.stellar.config.executor)
       throw new AppError('EXECUTOR_IS_OWNER', 'Use a wallet separate from the service executor.');
     return this.prepare(owner, { type: 'setup', name, policy });
@@ -93,7 +96,8 @@ export class OwnerOperations {
         throw new AppError('POLICY_CHANGED', 'The vault policy changed. Reopen the form to start from the current policy.', 409);
       const policy = parsePolicy(action, this.now());
       this.requireBudgetVersion(snapshot.policy.dailyUnits !== undefined, policy.dailyUnits);
-      return this.prepare(owner, { type: 'configure', vaultId, policy, expectedVersion: snapshot.policyVersion });
+      return this.prepare(owner, { type: 'configure', vaultId, policy, expectedVersion: snapshot.policyVersion,
+        v3: snapshot.bridgeDestinations !== undefined });
     }
     if (action.type === 'fund' || action.type === 'withdraw')
       return this.prepare(owner, { type: action.type, vaultId, amountUnits: amountUnits(action.amount) });
@@ -268,7 +272,8 @@ function transitionVault(operation: OwnerOperation, snapshot: VaultSnapshot, sta
   const superseded = snapshot.policyVersion > targetVersion;
 
   if (intent.type === 'setup') {
-    const matches = samePolicy(snapshot.policy, intent.policy);
+    const matches = samePolicy(snapshot.policy, intent.policy) &&
+      sameDestinations(intent.policy.destinations, snapshot.bridgeDestinations);
     if (existing || (!superseded && (!matches || status !== 'active'))) return undefined;
     const vault = { id: vaultId, name: intent.name, owner, policy: intent.policy, policyVersion: matches ? snapshot.policyVersion : targetVersion, status };
     assertVaultIdentity(vault, snapshot);
@@ -277,7 +282,8 @@ function transitionVault(operation: OwnerOperation, snapshot: VaultSnapshot, sta
   if (!existing) return undefined;
   assertVaultIdentity(existing, snapshot);
   if (intent.type === 'configure') {
-    const matches = samePolicy(snapshot.policy, intent.policy);
+    const matches = samePolicy(snapshot.policy, intent.policy) &&
+      sameDestinations(intent.policy.destinations, snapshot.bridgeDestinations);
     if (!superseded && (!matches || status !== 'active')) return undefined;
     return matches ? { ...existing, policy: intent.policy, policyVersion: snapshot.policyVersion, status }
       : { ...existing, status };
@@ -286,4 +292,15 @@ function transitionVault(operation: OwnerOperation, snapshot: VaultSnapshot, sta
     (intent.type !== 'rotate_executor' || intent.executor === snapshot.executor);
   if (!superseded && !actionMatches) return undefined;
   return { ...existing, status, policyVersion: samePolicy(snapshot.policy, existing.policy) ? snapshot.policyVersion : existing.policyVersion };
+}
+
+function destinationStrings(policy: Policy, snapshot: VaultSnapshot): string[] {
+  if (!snapshot.bridgeDestinations?.length) return [];
+  return snapshot.bridgeDestinations.map(({ domain, recipient }) => {
+    const route = getCctpRoute(domain);
+    const local = policy.destinations?.find(item => item.domain === domain && item.bytes32.toLowerCase() === recipient.toLowerCase());
+    if (local) return `${route?.slug ?? domain}:${local.address}`;
+    if (route?.family === 'evm') return `${route.slug}:0x${recipient.slice(-40).toLowerCase()}`;
+    return `${route?.slug ?? domain}:${recipient.toLowerCase()}`;
+  });
 }

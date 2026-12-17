@@ -8,15 +8,52 @@
     },
     "api/reconcile.ts": {
       "maxDuration": 60,
-      "experimentalTriggers": [{ "type": "queue/v2beta", "topic": "stellar-payments" }]
+      "experimentalTriggers": [
+        {
+          "type": "queue/v2beta",
+          "topic": "stellar-payments"
+        }
+      ]
     }
   },
   "rewrites": [
-    { "source": "/healthz", "destination": "/api/gateway?route=healthz" },
-    { "source": "/api/config", "destination": "/api/gateway?route=api/config" },
-    { "source": "/api/telegram/webhook", "destination": "/api/gateway?route=api/telegram/webhook" },
-    { "source": "/api/demo/x402/data", "destination": "/api/gateway?route=api/demo/x402/data" },
-    { "source": "/api/:area(auth|owner|v1)/:rest+", "destination": "/api/gateway?route=api/:area/:rest" }
+    {
+      "source": "/healthz",
+      "destination": "/api/gateway?route=healthz"
+    },
+    {
+      "source": "/api/config",
+      "destination": "/api/gateway?route=api/config"
+    },
+    {
+      "source": "/api/telegram/webhook",
+      "destination": "/api/gateway?route=api/telegram/webhook"
+    },
+    {
+      "source": "/api/demo/x402/data",
+      "destination": "/api/gateway?route=api/demo/x402/data"
+    },
+    {
+      "source": "/api/chains",
+      "destination": "/api/gateway?route=api/chains"
+    },
+    {
+      "source": "/api/explorer/requests",
+      "destination": "/api/gateway?route=api/explorer/requests"
+    },
+    {
+      "source": "/api/explorer/requests/:rest+",
+      "destination": "/api/gateway?route=api/explorer/requests/:rest"
+    },
+    {
+      "source": "/api/:area(auth|owner|v1)/:rest+",
+      "destination": "/api/gateway?route=api/:area/:rest"
+    }
   ],
-  "crons": [{ "path": "/api/recover", "schedule": "0 5 * * *" }]
+  "crons": [
+    {
+      "path": "/api/recover",
+      "schedule": "0 5 * * *"
+    }
+  ]
 }
