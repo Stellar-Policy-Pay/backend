@@ -69,7 +69,7 @@ export class OwnerOperations {
         perPayment: displayAmount(snapshot.policy.perPaymentUnits), weekly: displayAmount(snapshot.policy.weeklyUnits),
         ...(snapshot.policy.dailyUnits ? { daily: displayAmount(snapshot.policy.dailyUnits) } : {}),
         lifetime: displayAmount(snapshot.policy.lifetimeUnits), validUntil: new Date(snapshot.policy.validUntil * 1000).toISOString(),
-        destinations: destinationStrings(vault.policy, snapshot),
+        destinations: destinationViews(vault.policy, snapshot),
       },
       balance: displayAmount(snapshot.balance), weeklySpent: displayAmount(snapshot.weeklySpent), totalSpent: displayAmount(snapshot.totalSpent),
       ...(snapshot.dailySpent ? { dailySpent: displayAmount(snapshot.dailySpent) } : {}),
@@ -294,13 +294,17 @@ function transitionVault(operation: OwnerOperation, snapshot: VaultSnapshot, sta
   return { ...existing, status, policyVersion: samePolicy(snapshot.policy, existing.policy) ? snapshot.policyVersion : existing.policyVersion };
 }
 
-function destinationStrings(policy: Policy, snapshot: VaultSnapshot): string[] {
+export function destinationViews(policy: Policy, snapshot: Pick<VaultSnapshot, 'bridgeDestinations'>) {
   if (!snapshot.bridgeDestinations?.length) return [];
   return snapshot.bridgeDestinations.map(({ domain, recipient }) => {
     const route = getCctpRoute(domain);
     const local = policy.destinations?.find(item => item.domain === domain && item.bytes32.toLowerCase() === recipient.toLowerCase());
-    if (local) return `${route?.slug ?? domain}:${local.address}`;
-    if (route?.family === 'evm') return `${route.slug}:0x${recipient.slice(-40).toLowerCase()}`;
-    return `${route?.slug ?? domain}:${recipient.toLowerCase()}`;
+    return {
+      domain,
+      chain: route?.slug ?? local?.chain ?? String(domain),
+      label: route?.label ?? local?.label ?? String(domain),
+      family: route?.family ?? local?.family ?? 'evm',
+      address: local?.address ?? (route?.family === 'evm' ? `0x${recipient.slice(-40).toLowerCase()}` : recipient.toLowerCase()),
+    };
   });
 }

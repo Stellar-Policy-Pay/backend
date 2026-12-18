@@ -1,9 +1,9 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { Networks, StrKey } from '@stellar/stellar-sdk';
 import { z } from 'zod';
-import { getCctpRoute, resolveCctpRoute, STELLAR_CCTP_DOMAIN } from './bridge/registry.js';
+import { CCTP_TESTNET_ROUTES, getCctpRoute, resolveCctpRoute, STELLAR_CCTP_DOMAIN } from './bridge/registry.js';
 import { normalizeDestinationRecipient } from './bridge/intent.js';
-import type { CctpIntent, CctpMintSubmission, CctpVerifiedAttestation } from './bridge/types.js';
+import type { CctpIntent, CctpMintSubmission, CctpRoute, CctpVerifiedAttestation } from './bridge/types.js';
 import type { X402Checkout } from './x402.js';
 
 export const NETWORK = 'stellar:testnet';
@@ -23,6 +23,8 @@ export class AppError extends Error {
 export const hashText = (value: string) => '0x' + createHash('sha256').update(value, 'utf8').digest('hex');
 export const secret = () => randomBytes(32).toString('base64url');
 export const hash32 = z.string().regex(/^0x[0-9a-f]{64}$/);
+const evmAddress = /^0x[0-9a-fA-F]{40}$/;
+const MAX_BRIDGE_DESTINATIONS = 64;
 export const accountAddress = z.string().refine(StrKey.isValidEd25519PublicKey, 'Enter a Stellar G address.');
 export const vaultAddress = z.string().refine(StrKey.isValidContract, 'Enter a Soroban C address.');
 export const recipientAddress = z.string().refine(value => StrKey.isValidEd25519PublicKey(value) || StrKey.isValidContract(value), 'Enter a Stellar G or C address.');
@@ -102,13 +104,22 @@ export interface Policy extends OnChainPolicy {
   destinations?: CrossChainDestination[];
 }
 
+function destinationForRoute(route: Readonly<CctpRoute>, address: string): CrossChainDestination {
+  try {
+    const recipient = normalizeDestinationRecipient(route.domain, address);
+    return { domain: route.domain, chain: route.slug, label: route.label, family: route.family, address: recipient.address, bytes32: recipient.bytes32 };
+  } catch {
+    throw new AppError('INVALID_DESTINATION', `Enter a valid ${route.label} address for the ${route.slug} destination.`);
+  }
+}
+
 export function parseDestination(raw: string | { chain: string | number; address: string }): CrossChainDestination {
   let chain: string | number;
   let address: string;
   if (typeof raw === 'string') {
     const separator = raw.indexOf(':');
     if (separator <= 0 || separator === raw.length - 1)
-      throw new AppError('INVALID_DESTINATION', 'Write each cross-chain destination as chain:address, for example base-sepolia:0x…');
+      throw new AppError('INVALID_DESTINATION', 'Write each cross-chain destination as a bare 0x… EVM address, chain:address, or { chain, address }.');
     chain = raw.slice(0, separator).trim();
     address = raw.slice(separator + 1).trim();
   } else {
@@ -120,12 +131,20 @@ export function parseDestination(raw: string | { chain: string | number; address
     throw new AppError('INVALID_DESTINATION', `Unknown CCTP testnet chain "${String(chain)}". Use a supported chain slug such as base-sepolia, ethereum-sepolia, solana-devnet, or a CCTP domain id.`);
   if (route.domain === STELLAR_CCTP_DOMAIN)
     throw new AppError('INVALID_DESTINATION', 'Add Stellar recipients in the Stellar recipients list, not the cross-chain destinations list.');
-  try {
-    const recipient = normalizeDestinationRecipient(route.domain, address);
-    return { domain: route.domain, chain: route.slug, label: route.label, family: route.family, address: recipient.address, bytes32: recipient.bytes32 };
-  } catch {
-    throw new AppError('INVALID_DESTINATION', `Enter a valid ${route.label} address for the ${route.slug} destination.`);
-  }
+  return destinationForRoute(route, address);
+}
+
+export function parseDestinations(raw: Array<string | { chain: string | number; address: string }> | undefined): CrossChainDestination[] | undefined {
+  if (!raw?.length) return undefined;
+  const evmRoutes = CCTP_TESTNET_ROUTES.filter(route => route.family === 'evm');
+  const destinations = raw.flatMap(entry => typeof entry === 'string' && evmAddress.test(entry.trim())
+    ? evmRoutes.map(route => destinationForRoute(route, entry.trim()))
+    : [parseDestination(entry)]);
+  if (destinations.length > MAX_BRIDGE_DESTINATIONS)
+    throw new AppError('INVALID_DESTINATION', `This policy expands to ${destinations.length} CCTP destinations, above the ${MAX_BRIDGE_DESTINATIONS}-destination vault limit. One bare 0x… EVM address covers all ${evmRoutes.length} supported EVM chains; add chain:address entries only for specific or non-EVM routes.`);
+  if (destinations.some((item, index) => destinations.findIndex(other => other.domain === item.domain && other.bytes32 === item.bytes32) !== index))
+    throw new AppError('INVALID_DESTINATION', 'Each cross-chain destination must be unique.');
+  return destinations;
 }
 
 export function parsePolicy(raw: unknown, now: number): Policy {
@@ -141,9 +160,7 @@ export function parsePolicy(raw: unknown, now: number): Policy {
     throw new AppError('INVALID_BUDGET', 'The daily budget must be between the per-payment limit and the weekly budget.');
   if (validUntil * 1000 <= now)
     throw new AppError('INVALID_EXPIRY', 'The mandate expiry must be in the future.');
-  const destinations = fields.destinations?.map(parseDestination);
-  if (destinations?.some((item, index) => destinations.findIndex(other => other.domain === item.domain && other.bytes32 === item.bytes32) !== index))
-    throw new AppError('INVALID_DESTINATION', 'Each cross-chain destination must be unique.');
+  const destinations = parseDestinations(fields.destinations);
   return { mandate: fields.mandate, mandateHash: hashText(fields.mandate), perPaymentUnits, weeklyUnits, lifetimeUnits,
     ...(dailyUnits ? { dailyUnits } : {}), validUntil, recipients: fields.recipients, ...(destinations?.length ? { destinations } : {}) };
 }

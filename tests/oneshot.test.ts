@@ -114,6 +114,7 @@ describe("the 1Shot gasless CCTP mint relayer", () => {
     expect(supportsOneShot({ ...ROUTE, chainId: 11155111 })).toBe(true);
     expect(supportsOneShot({ ...ROUTE, chainId: 5042002 })).toBe(true);
     expect(supportsOneShot({ ...ROUTE, chainId: 43113 })).toBe(false);
+    expect(supportsOneShot({ ...ROUTE, chainId: 421614 })).toBe(false);
   });
 
   it("rejects an insecure endpoint before any network call", () => {

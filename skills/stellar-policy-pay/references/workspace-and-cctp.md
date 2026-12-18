@@ -30,7 +30,7 @@ The public `/scan` page (also linked from the landing page and workspace) is a r
 
 ### Policy editing
 
-Policy edits are versioned on-chain. An open edit form is bound to the version it was opened from. If the version changes, the submit returns `POLICY_CHANGED`; cancel, refresh, and reopen the form. Stellar recipients must be `G…` or `C…` addresses. Cross-chain destinations are added separately as `chain:address` entries (for example `base-sepolia:0x…`, `ethereum-sepolia:0x…`, `solana-devnet:…`) under **Cross-chain destinations**, and are stored in the V3 vault allowlist. The agent can then request USDC to that exact chain/address through `destination_chain` — no owner withdrawal is required. V1/V2 vaults must be recreated as V3 to support cross-chain agent payouts.
+Policy edits are versioned on-chain. An open edit form is bound to the version it was opened from. If the version changes, the submit returns `POLICY_CHANGED`; cancel, refresh, and reopen the form. Stellar recipients must be `G…` or `C…` addresses. Under **Cross-chain destinations**, one bare EVM `0x…` address is expanded by the backend into every supported EVM CCTP route (including Arbitrum Sepolia); use `chain:address` only for a chain-specific route or a non-EVM chain such as `solana-devnet:…`. The backend and passkey authorization expand the same list before writing the V3 vault allowlist. The agent can then request USDC to any allowlisted chain/address through `destination_chain` — no owner withdrawal is required. V1/V2 vaults must be recreated as V3 to support cross-chain agent payouts.
 
 ## Telegram command center
 
@@ -81,7 +81,7 @@ awaiting_signature → awaiting_attestation → minting → complete
 
 The server exposes `GET /api/owner/bridge/routes` and public `GET /api/chains`. The chain registry lists every Circle CCTP Testnet chain supported by the protocol (EVM, Solana, Sui, Aptos, Starknet, Stellar). A direction is usable only when **both** the configuration pair is verified (`SPP_CCTP_VERIFIED_DIRECTIONS`) and a destination relayer is configured and funded. For agent cross-chain spend, `GET /api/chains` reports `spendEnabled` per chain; treat that live flag as authoritative rather than assuming any chain is funded.
 
-The destination mint uses the configured relayer. EVM destinations support the 1Shot EIP-7710/EIP-7702 gasless flow when `SPP_CCTP_1SHOT_ENABLED=true` and the relayer wallet has USDC on that chain to pay the 1Shot execution fee. If the 1Shot relayer is unavailable or unsupported for a chain, the backend falls back to the configured direct EVM relayer when one is available. The destination relayer account (`SPP_CCTP_EVM_RELAYER_KEY`) must hold USDC on each enabled EVM destination only when 1Shot fees are paid from it; it does not replace the CCTP attestation.
+The destination mint uses the configured relayer. EVM destinations support the 1Shot EIP-7710/EIP-7702 gasless flow when `SPP_CCTP_1SHOT_ENABLED=true`, the chain is in the 1Shot capability set, and the relayer wallet holds USDC on that chain to pay the 1Shot execution fee. The recipient never pays gas for a CCTP mint. If the 1Shot relayer is unavailable or unsupported for a chain, the backend falls back to the configured direct EVM relayer when one is available; that direct fallback requires native gas in the relayer account (`SPP_CCTP_EVM_RELAYER_KEY`). At the time of writing, 1Shot advertises Base Sepolia, Ethereum Sepolia, and Arc Testnet. Arbitrum Sepolia is supported through the direct EVM relayer and therefore needs Arbitrum Sepolia ETH in the relayer account.
 
 Verified Stellar ↔ external history:
 
@@ -100,7 +100,7 @@ Do not claim an unverified or unfunded chain is live. Circle Sandbox rejected th
 6. Review the quoted fee, net delivered amount, and destination. Sign with the owner passkey.
 7. Keep the workspace open until the transfer reaches `complete`; then verify both explorer receipts.
 
-The recipient must be an account address on the destination chain. Never paste a Stellar `G…` or `C…` address into the EVM recipient field. For agent payouts, add the exact destination under **Policy → Cross-chain destinations** and then pass the same `chain` and `address` to the agent API; never paste an EVM address into the Stellar **recipients** list.
+The recipient must be an account address on the destination chain. Never paste a Stellar `G…` or `C…` address into the EVM recipient field. For agent payouts, add a bare `0x…` EVM address under **Policy → Cross-chain destinations** to allow it on every supported EVM CCTP chain, or add `chain:address` for a specific route, then pass the destination `chain` and `address` to the agent API. Never paste an EVM address into the Stellar **recipients** list.
 
 ## Agent boundaries and handoff wording
 

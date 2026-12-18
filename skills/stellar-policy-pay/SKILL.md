@@ -87,7 +87,7 @@ Core error matrix:
 | `REQUEST_TIMEOUT` | API deadline hit; outcome unknown | Read status before any retry |
 | `RATE_LIMITED` | Too many calls | Wait 60 seconds, then retry |
 | `STELLAR_SIMULATION_FAILED` | Chain simulation rejected the payout | Check recipient trustline, vault state, and balance |
-| `DESTINATION_DENIED` | Destination is not in the vault policy allowlist | Ask the owner to add `chain:address` to V3 policy destinations and reissue the key |
+| `DESTINATION_DENIED` | Destination is not in the vault policy allowlist | Ask the owner to add a bare `0x…` EVM address (covers every EVM CCTP chain) or `chain:address` to V3 policy destinations and reissue the key |
 | `CCTP_VAULT_UPGRADE_REQUIRED` | Vault predates V3 CCTP destination support | Owner must create a new V3 vault |
 | `CCTP_ROUTE_UNAVAILABLE` | Route is disabled or no funded relayer is configured | Use a chain returned with `spendEnabled: true` |
 | `CCTP_PRECISION` | Cross-chain amount has more than six decimals | Round to at most six decimal places and preflight again |

@@ -77,7 +77,7 @@ Use `agentpay_explain_error` or `GET` responses to confirm the live status. The 
 | `CHALLENGE_LIMIT` | 429 | Too many active sign-in challenges were requested. | Wait five minutes or reuse the existing challenge. |
 | `CONFIGURATION_REQUIRED` | 500 | The MCP client is missing a valid base URL or vault key. | Set AGENTPAY_BASE_URL to the HTTPS app origin and AGENTPAY_API_KEY to a vault key. |
 | `DAILY_BUDGET` | 409 | The amount exceeds the remaining daily budget. | Wait for the next UTC day or ask the owner to raise the daily cap. |
-| `DESTINATION_DENIED` | 409 | The cross-chain destination is not in the vault bridge allowlist. | Ask the owner to add the chain:address destination and publish a new policy version. |
+| `DESTINATION_DENIED` | 409 | The cross-chain destination is not in the vault bridge allowlist. | Ask the owner to add a bare `0x…` EVM address (which covers all supported EVM CCTP chains) or the exact `chain:address` destination and publish a new policy version. |
 | `EXECUTOR_CHANGED` | 409 | The vault executor no longer matches the settlement signer. | Stop. The operator must rotate or reconcile the executor before payments can settle. |
 | `EXECUTOR_IS_OWNER` | 400 | The vault owner wallet is the same as the service executor wallet. | Use a distinct owner wallet; the executor must remain a separate service key. |
 | `GOVERNANCE_POLICY_MISMATCH` | 409 | The GenLayer decision references a different policy or request. | Stop. The operator must reconcile the governance record. |
