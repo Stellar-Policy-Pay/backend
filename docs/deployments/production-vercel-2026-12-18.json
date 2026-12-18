@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "verifiedAt": "2026-12-18T06:21:42Z",
+  "verifiedAt": "2026-12-18T08:28:42Z",
   "environment": "production",
   "vercel": {
     "scope": "gen-daves-projects",
@@ -306,7 +306,7 @@
       "requestId": "0x970bf8f9f1ccbb5aace3ec9faea128180b1daa14cfab5f59c96d822ee0552ba5",
       "vaultId": "CDD4JBJV6UQXM4L4NWHCOQ42Q2JXQMDC3UM3EFU6T7KRTTBQGUXYYXVM",
       "service": "Spotify",
-      "amount": "0.1",
+      "amount": "0.01",
       "recipient": "GDHEBL6LBVF3CNXOQQ6HA3EUGXWPVOJRDXRE2HW7VNPCW6NYNFCBTQPF",
       "status": "failed",
       "decision": "approved",
@@ -321,6 +321,50 @@
       "paid": false,
       "note": "No X Premium request exists in durable state; no X Premium payout was created or attempted."
     }
+  },
+  "cctpRemakeVerification2026_12_18": {
+    "vaultId": "CAIU7P2AGUQCID6KPLD5KBQWAKYRFCFIR5PHJNNR4FBGWKWEESKLHDH7",
+    "vaultName": "Dave CCTP",
+    "policyVersion": 1,
+    "perPaymentCap": "5",
+    "destination": "0x5905c9Dea6Ae52AA0947D8F7F218263889eDfC4E",
+    "destinationChain": "base-sepolia",
+    "requests": {
+      "spotifyFirstAttempt": {
+        "id": "0x215685640a8d5bd91af47c1a4f58f270420c7002a6bb0f0f3863a158851cb89b",
+        "status": "rejected",
+        "decision": "rejected",
+        "paid": false,
+        "reason": "Purpose said 'for today' (2026-12-18) while the mandate restricts Spotify Premium to the 16th of each month."
+      },
+      "xPremium": {
+        "id": "0xf91fcee0de8a55a31b26d5e29a530d42c6868fe2348cd52c3170ac7d0ff8b4f8",
+        "status": "needs_information",
+        "decision": "needs_information",
+        "paid": false,
+        "reason": "Mandate authorizes an X subscription, but the evidence did not provide subscription billing or payment-routing details linking the transfer to X Premium."
+      },
+      "spotifySettled": {
+        "id": "0xe0e3def41a3a84975cc1cfb7b7fe8fd6619427e79cd006dbbc33ab18cef827fd",
+        "idempotencyKey": "spotify-2026-12-18-cctp-002",
+        "service": "Spotify",
+        "amount": "0.01",
+        "status": "settled",
+        "decision": "approved",
+        "paid": true,
+        "genlayerHash": "0xcd1e006b5f22e8ee72e650daaceda4f893536e6411047ddf4288906a9fe2770e",
+        "sourceTransactionHash": "e3eefc01fec2c6c6cdcb3075fdd90ce65ca7dbdfdea4d9d1145ad41e6d60225d",
+        "destinationTransactionHash": "0x26f8b9d7cfb248daf0ae6bef8b2444416b03ef254b3ecb8ed26ba4a33360f045",
+        "sourceExplorerUrl": "https://stellar.expert/explorer/testnet/tx/e3eefc01fec2c6c6cdcb3075fdd90ce65ca7dbdfdea4d9d1145ad41e6d60225d",
+        "destinationExplorerUrl": "https://base-sepolia.blockscout.com/tx/0x26f8b9d7cfb248daf0ae6bef8b2444416b03ef254b3ecb8ed26ba4a33360f045",
+        "bridgeStatus": "complete",
+        "bridgeAmountUnits": "10000",
+        "bridgeMaxFeeUnits": "0",
+        "note": "December 16 billing-cycle retry of the failed Stellar request; delivered via Circle CCTP to the allowlisted EVM address on Base Sepolia."
+      }
+    },
+    "vaultBalanceAfter": "34.99",
+    "explorerVerified": "public /api/explorer/requests lists all three records and detail returns both Stellar and Base Sepolia transaction links"
   },
   "legacyVaultFinding": {
     "vaultId": "CDD4JBJV6UQXM4L4NWHCOQ42Q2JXQMDC3UM3EFU6T7KRTTBQGUXYYXVM",
@@ -369,13 +413,14 @@
     },
     "clientBundleLeakCheck": "production JS chunks scanned; no SPP_/MongoDB/private-key/Telegram/agent-key values found",
     "legacyVaultFixDeployed": "production frontend JS chunk 14ybco0wz2b9d.js contains the legacy-vault warning and CCTP-enabled replacement copy; production API /healthz and /api/chains return 200",
+    "liveCctpPayout": "Spotify 0.01 USDC Stellar vault -> Base Sepolia settled via Circle CCTP and 1Shot relayer; source and destination receipts verified on chain",
     "vercelBuildLogs": "both production builds completed without errors"
   },
   "manualLimitations": [
     "The existing Dave vault is a legacy V1 contract with no bridge_destinations storage; CCTP destinations require creating and funding a new V3 replacement vault from the workspace.",
-    "CCTP routes other than Base Sepolia <-> Stellar Testnet remain disabled until each is configured and verified live.",
-    "The Spotify recipient still needs a Circle Testnet USDC trustline before a Stellar USDC payout can settle; the failed request was not paid.",
-    "No X Premium request exists in durable state and none was paid.",
+    "Base Sepolia <-> Stellar Testnet is live-verified. Arbitrum Sepolia is enabled in the policy and chain list, but 1Shot does not support it and the direct relayer wallet 0x3610a353F24A5f6c48Ba8e2B86b594711f77726b has 0 ETH on Arbitrum Sepolia, so a direct Arbitrum mint needs ETH funding first.",
+    "The Stellar recipient GDHEBL6LBVF3CNXOQQ6HA3EUGXWPVOJRDXRE2HW7VNPCW6NYNFCBTQPF still has no Circle Testnet USDC trustline; the Spotify remake was therefore delivered via CCTP to the EVM destination.",
+    "The X Premium remake 0xf91fcee0de8a55a31b26d5e29a530d42c6868fe2348cd52c3170ac7d0ff8b4f8 returned needs_information from GenLayer because the evidence did not link the transfer to X Premium billing/routing details; it was not paid.",
     "The moderate transitive uuid@9.0.1 advisory reported by Dependabot is not force-overridden because @metamask/utils pins uuid ^9.0.1; high-severity audit passes.",
     "Vercel projects are not Git-linked for automatic push deploys; production was deployed from pushed GitHub commits via the Vercel REST API."
   ]
