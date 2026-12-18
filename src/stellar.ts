@@ -239,7 +239,7 @@ export function createStellar(options: Options, client?: StellarRpc): Stellar {
       if (v2 && ((!vaultV2 && !vaultV3) || !sponsor))
         throw new AppError('PASSKEY_UNAVAILABLE', 'Sponsored Stellar vault actions are unavailable.', 503);
       const setupVersion: 1 | 2 | 3 = intent.type === 'setup'
-        ? (vaultV3 && (v2 || intent.policy.dailyUnits) ? 3 : v2 ? 2 : 1) : 1;
+        ? (vaultV3 ? 3 : vaultV2 && (v2 || intent.policy.dailyUnits) ? 2 : 1) : 1;
       const setupWasm = setupVersion === 3 ? vaultV3! : v2 ? vaultV2! : uploaded;
       const { vaultId, operation } = ownerOperation(owner, executor, setupWasm, intent, setupVersion);
       const deadline = Math.floor(now() / 1000) + OWNER_TIME_LIMIT;

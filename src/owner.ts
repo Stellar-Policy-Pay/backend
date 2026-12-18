@@ -55,9 +55,20 @@ export class OwnerOperations {
   async detail(owner: string, vaultId: string) {
     const initial = ownedVault(await this.store.read(), owner, vaultId);
     const snapshot = await this.stellar.snapshot(vaultId);
-    const state = await this.store.read();
-    const vault = ownedVault(state, owner, initial.id);
+    let state = await this.store.read();
+    let vault = ownedVault(state, owner, initial.id);
     assertVaultIdentity(vault, snapshot);
+    if (snapshot.policyVersion > vault.policyVersion && samePolicy(vault.policy, snapshot.policy) &&
+        sameDestinations(vault.policy.destinations, snapshot.bridgeDestinations)) {
+      state = await this.store.update(current => {
+        const active = current.vaults.find(entry => entry.id === vaultId && entry.owner === owner);
+        if (!active || active.policyVersion >= snapshot.policyVersion || !samePolicy(active.policy, snapshot.policy) ||
+            !sameDestinations(active.policy.destinations, snapshot.bridgeDestinations)) return current;
+        return { ...current, vaults: current.vaults.map(entry => entry.id === vaultId
+          ? { ...entry, policyVersion: snapshot.policyVersion } : entry) };
+      });
+      vault = ownedVault(state, owner, vaultId);
+    }
     const textAvailable = snapshot.policy.mandateHash === vault.policy.mandateHash;
     const synchronized = snapshot.policyVersion === vault.policyVersion && samePolicy(vault.policy, snapshot.policy) &&
       sameDestinations(vault.policy.destinations, snapshot.bridgeDestinations);
@@ -70,6 +81,7 @@ export class OwnerOperations {
         ...(snapshot.policy.dailyUnits ? { daily: displayAmount(snapshot.policy.dailyUnits) } : {}),
         lifetime: displayAmount(snapshot.policy.lifetimeUnits), validUntil: new Date(snapshot.policy.validUntil * 1000).toISOString(),
         destinations: destinationViews(vault.policy, snapshot),
+        bridgeEnabled: snapshot.bridgeDestinations !== undefined,
       },
       balance: displayAmount(snapshot.balance), weeklySpent: displayAmount(snapshot.weeklySpent), totalSpent: displayAmount(snapshot.totalSpent),
       ...(snapshot.dailySpent ? { dailySpent: displayAmount(snapshot.dailySpent) } : {}),
@@ -80,6 +92,8 @@ export class OwnerOperations {
   async setup(owner: string, input: unknown) {
     const { name, ...rawPolicy } = parse(setupSchema, input);
     const policy = parsePolicy(rawPolicy, this.now());
+    if (policy.destinations?.length && !this.stellar.supportsV3)
+      throw new AppError('CCTP_VAULT_UPGRADE_REQUIRED', 'Cross-chain destinations require the V3 vault contract. Enable V3 before creating a CCTP-enabled vault.', 409);
     this.requireBudgetVersion(Boolean(this.stellar.supportsV3) || vaultAddress.safeParse(owner).success, policy.dailyUnits);
     if (owner === this.stellar.config.executor)
       throw new AppError('EXECUTOR_IS_OWNER', 'Use a wallet separate from the service executor.');
@@ -95,9 +109,12 @@ export class OwnerOperations {
       if (action.expectedVersion !== undefined && action.expectedVersion !== snapshot.policyVersion)
         throw new AppError('POLICY_CHANGED', 'The vault policy changed. Reopen the form to start from the current policy.', 409);
       const policy = parsePolicy(action, this.now());
+      const bridgeEnabled = snapshot.bridgeDestinations !== undefined;
+      if (policy.destinations?.length && !bridgeEnabled)
+        throw new AppError('CCTP_VAULT_UPGRADE_REQUIRED', 'This vault was created before cross-chain destinations were supported. Create a new vault on the current contract version, then move the balance there.', 409);
       this.requireBudgetVersion(snapshot.policy.dailyUnits !== undefined, policy.dailyUnits);
       return this.prepare(owner, { type: 'configure', vaultId, policy, expectedVersion: snapshot.policyVersion,
-        v3: snapshot.bridgeDestinations !== undefined });
+        v3: bridgeEnabled });
     }
     if (action.type === 'fund' || action.type === 'withdraw')
       return this.prepare(owner, { type: action.type, vaultId, amountUnits: amountUnits(action.amount) });

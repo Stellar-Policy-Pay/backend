@@ -2,6 +2,7 @@ import { Account, Address, Asset, Keypair, nativeToScVal, Networks, Operation, r
 import { expect, test } from 'vitest';
 import { parsePolicy, USDC_CONTRACT, USDC_ISSUER, type Payment } from '../src/domain.js';
 import { createStellar, verifiesPayout } from '../src/stellar.js';
+import { decodeSnapshot } from '../src/stellar-xdr.js';
 import type { OwnerIntent } from '../src/stellar-port.js';
 
 const owner = Keypair.fromRawEd25519Seed(Buffer.alloc(32, 4));
@@ -49,6 +50,22 @@ test('the Circle asset ID and receipt bind both the exact vault payout and USDC 
   expect(verifiesPayout([transfer(), payout, transfer()], payment)).toBe(false);
   expect(verifiesPayout([transfer(), payout], { ...payment, requestHash: digest(16) })).toBe(false);
   expect(verifiesPayout([transfer(), payout], { ...payment, genlayerHash: digest(17) })).toBe(false);
+});
+
+test('V3 snapshot decoding keeps an empty bridge destination list distinct from a legacy snapshot', () => {
+  const v3Policy = parsePolicy({ mandate: 'Purchase market reports.', perPayment: '10', daily: '10', weekly: '20', lifetime: '30',
+    validUntil: new Date(now() + 60 * 60 * 1000).toISOString(), recipients: [owner.publicKey()] }, now());
+  const amount = (units: bigint) => nativeToScVal(units, { type: 'i128' });
+  const decoded = decodeSnapshot(map({
+    owner: address(owner.publicKey()), executor: address(executor.publicKey()), token: address(USDC_CONTRACT),
+    policy: map({ mandate_hash: bytes(v3Policy.mandateHash), per_payment_limit: amount(100000000n), daily_budget: amount(100000000n),
+      weekly_budget: amount(200000000n), total_budget: amount(300000000n), valid_until: xdr.ScVal.scvU64(BigInt(v3Policy.validUntil)),
+      recipients: xdr.ScVal.scvVec([address(owner.publicKey())]) }),
+    policy_version: xdr.ScVal.scvU32(1), active: xdr.ScVal.scvBool(true), paused: xdr.ScVal.scvBool(false),
+    day: xdr.ScVal.scvU64(2976n), daily_spent: amount(0n), week: xdr.ScVal.scvU64(2976n), weekly_spent: amount(0n),
+    total_spent: amount(0n), balance: amount(1500020n), bridge_destinations: xdr.ScVal.scvVec([]),
+  }));
+  expect(decoded.bridgeDestinations).toEqual([]);
 });
 
 test('owner signing accepts only the prepared Stellar transaction signed by the authenticated owner', () => {
