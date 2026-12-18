@@ -1,24 +1,24 @@
 {
   "schemaVersion": 1,
-  "verifiedAt": "2026-12-18T01:50:00Z",
+  "verifiedAt": "2026-12-18T06:21:42Z",
   "environment": "production",
   "vercel": {
     "scope": "gen-daves-projects",
     "teamId": "team_B7dvHnmHyByeFo4TYAaVOheF",
     "frontend": {
       "url": "https://stellar-policy-pay.vercel.app",
-      "deploymentId": "dpl_6D2WtNVzBVqrmHsg5aDatmoNCzff",
-      "deploymentUrl": "https://stellar-policy-od7jc0h9i-gen-daves-projects.vercel.app",
-      "runtimeCommit": "945ca15",
-      "latestRepoCommit": "945ca15"
+      "deploymentId": "dpl_7Jn6325pmm97fQoj5QwDFisUtzkc",
+      "deploymentUrl": "https://stellar-policy-ljhq3kv1m-gen-daves-projects.vercel.app",
+      "runtimeCommit": "b1920bb",
+      "latestRepoCommit": "b1920bb"
     },
     "api": {
       "url": "https://stellar-policy-pay-api.vercel.app",
       "healthUrl": "https://stellar-policy-pay-api.vercel.app/healthz",
-      "deploymentId": "dpl_AVaUKQ5SuxdPDtkDzv8XXXc26TCM",
-      "deploymentUrl": "https://stellar-policy-pay-6f2471iyl-gen-daves-projects.vercel.app",
-      "runtimeCommit": "238a38c",
-      "latestRepoCommit": "238a38c",
+      "deploymentId": "dpl_A2KgRufwfd6BfUCQNTJgp3SFUKwX",
+      "deploymentUrl": "https://stellar-policy-pay-ph82azs49-gen-daves-projects.vercel.app",
+      "runtimeCommit": "cdef001",
+      "latestRepoCommit": "cdef001",
       "gatewayMaxDurationSeconds": 60
     }
   },
@@ -31,13 +31,13 @@
       "frontend": "https://github.com/Stellar-Policy-Pay/frontend"
     },
     "backendChecks": {
-      "runId": 50182927923,
-      "commit": "238a38c",
+      "runId": 50238165983,
+      "commit": "cdef001",
       "conclusion": "success"
     },
     "frontendChecks": {
-      "runId": 50182927951,
-      "commit": "945ca15",
+      "runId": 50238165687,
+      "commit": "b1920bb",
       "conclusion": "success"
     },
     "contractsChecks": {
@@ -322,6 +322,17 @@
       "note": "No X Premium request exists in durable state; no X Premium payout was created or attempted."
     }
   },
+  "legacyVaultFinding": {
+    "vaultId": "CDD4JBJV6UQXM4L4NWHCOQ42Q2JXQMDC3UM3EFU6T7KRTTBQGUXYYXVM",
+    "owner": "GDFH6PR6Q4MK45SL4EVRX2EOCOQRKCAWHVRYFGWIITSFBN7YU4HLHWJY",
+    "contractGeneration": "V1 legacy vault created before bridge_destinations storage existed",
+    "onChainPolicyVersion": 2,
+    "storedPolicyVersionBeforeFix": 1,
+    "failedConfigureOperation": "Jxbq1w46aHMqZsXQ3KDIn1ics1F4BVb3RJW6RJKAdFc",
+    "rootCause": "Legacy V1 configure silently ignored cross-chain destinations and advanced policy_version to 2; backend reconciliation then marked the operation verification_failed because the on-chain destination snapshot did not match.",
+    "fix": "Owner detail now reconciles stored policyVersion when the on-chain version is newer and the policy plus destination snapshot match; cross-chain destination edits and vault creation against legacy vaults return CCTP_VAULT_UPGRADE_REQUIRED with a UI path to create a CCTP-enabled V3 replacement vault. New vault setup now always uses V3 when the V3 wasm hash is configured.",
+    "remainingManualAction": "The legacy contract cannot be upgraded in place and cannot store bridge destinations. Withdraw its 20 USDC balance to the owner wallet, create a new CCTP-enabled vault from the workspace, add the single EVM destination, and fund the replacement vault."
+  },
   "verification": {
     "health": "ready",
     "config": "V3, CCTP bridge, x402, and Telegram bot stellarpolicypaybot enabled",
@@ -330,23 +341,23 @@
     "cors": "OPTIONS /api/v1/spend from https://stellar-policy-pay.vercel.app returns 204 and allows Idempotency-Key",
     "agentApi": "401 without API key; authenticated balance, preflight, spend, replay, status, explorer all verified live",
     "backendTests": {
-      "files": 35,
-      "tests": 212,
-      "passed": 212,
+      "files": 37,
+      "tests": 220,
+      "passed": 220,
       "skipped": 1,
-      "coverageStatements": "81.07%",
-      "coverageLines": "85.53%",
+      "coverageStatements": "81.38%",
+      "coverageLines": "85.8%",
       "result": "passing"
     },
     "frontendTests": {
       "files": 9,
-      "tests": 57,
-      "passed": 57,
+      "tests": 60,
+      "passed": 60,
       "result": "passing"
     },
     "e2e": {
-      "tests": 16,
-      "passed": 16,
+      "tests": 17,
+      "passed": 17,
       "result": "passing"
     },
     "mcp": {
@@ -357,9 +368,11 @@
       "verification": "passing"
     },
     "clientBundleLeakCheck": "production JS chunks scanned; no SPP_/MongoDB/private-key/Telegram/agent-key values found",
+    "legacyVaultFixDeployed": "production frontend JS chunk 14ybco0wz2b9d.js contains the legacy-vault warning and CCTP-enabled replacement copy; production API /healthz and /api/chains return 200",
     "vercelBuildLogs": "both production builds completed without errors"
   },
   "manualLimitations": [
+    "The existing Dave vault is a legacy V1 contract with no bridge_destinations storage; CCTP destinations require creating and funding a new V3 replacement vault from the workspace.",
     "CCTP routes other than Base Sepolia <-> Stellar Testnet remain disabled until each is configured and verified live.",
     "The Spotify recipient still needs a Circle Testnet USDC trustline before a Stellar USDC payout can settle; the failed request was not paid.",
     "No X Premium request exists in durable state and none was paid.",
