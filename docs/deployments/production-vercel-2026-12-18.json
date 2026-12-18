@@ -1,0 +1,369 @@
+{
+  "schemaVersion": 1,
+  "verifiedAt": "2026-12-18T01:50:00Z",
+  "environment": "production",
+  "vercel": {
+    "scope": "gen-daves-projects",
+    "teamId": "team_B7dvHnmHyByeFo4TYAaVOheF",
+    "frontend": {
+      "url": "https://stellar-policy-pay.vercel.app",
+      "deploymentId": "dpl_6D2WtNVzBVqrmHsg5aDatmoNCzff",
+      "deploymentUrl": "https://stellar-policy-od7jc0h9i-gen-daves-projects.vercel.app",
+      "runtimeCommit": "945ca15",
+      "latestRepoCommit": "945ca15"
+    },
+    "api": {
+      "url": "https://stellar-policy-pay-api.vercel.app",
+      "healthUrl": "https://stellar-policy-pay-api.vercel.app/healthz",
+      "deploymentId": "dpl_AVaUKQ5SuxdPDtkDzv8XXXc26TCM",
+      "deploymentUrl": "https://stellar-policy-pay-6f2471iyl-gen-daves-projects.vercel.app",
+      "runtimeCommit": "238a38c",
+      "latestRepoCommit": "238a38c",
+      "gatewayMaxDurationSeconds": 60
+    }
+  },
+  "github": {
+    "organization": "https://github.com/Stellar-Policy-Pay",
+    "repositories": {
+      ".github": "https://github.com/Stellar-Policy-Pay/.github",
+      "contracts": "https://github.com/Stellar-Policy-Pay/contracts",
+      "backend": "https://github.com/Stellar-Policy-Pay/backend",
+      "frontend": "https://github.com/Stellar-Policy-Pay/frontend"
+    },
+    "backendChecks": {
+      "runId": 50182927923,
+      "commit": "238a38c",
+      "conclusion": "success"
+    },
+    "frontendChecks": {
+      "runId": 50182927951,
+      "commit": "945ca15",
+      "conclusion": "success"
+    },
+    "contractsChecks": {
+      "runId": 50160140181,
+      "commit": "88e134b",
+      "conclusion": "success"
+    },
+    "dependabotNote": {
+      "alert": "moderate: uuid@9.0.1 transitive via @metamask/smart-accounts-kit@2.0.0 -> @metamask/utils@11.12.1",
+      "fixedVersion": "11.1.1",
+      "status": "not force-overridden because @metamask/utils requires uuid ^9.0.1; npm audit --omit=dev --audit-level=high passes"
+    }
+  },
+  "environmentVariables": {
+    "note": "Names only. Values live in Vercel and GitHub; no secret values are committed.",
+    "vercelApi": [
+      "CRON_SECRET",
+      "SPP_APP_ORIGIN",
+      "SPP_CCTP_1SHOT_DELEGATION_SECRET",
+      "SPP_CCTP_1SHOT_ENABLED",
+      "SPP_CCTP_1SHOT_URL",
+      "SPP_CCTP_EVM_RELAYER_KEY",
+      "SPP_CCTP_EVM_RPC_URLS",
+      "SPP_CCTP_STELLAR_RELAYER_SECRET",
+      "SPP_CCTP_VERIFIED_DIRECTIONS",
+      "SPP_EXECUTOR_SECRET",
+      "SPP_FRONTEND_PROXY_TOKEN",
+      "SPP_GENLAYER_CONTRACT",
+      "SPP_GENLAYER_PRIVATE_KEY",
+      "SPP_GENLAYER_RPC_URL",
+      "SPP_MONGODB_COLLECTION",
+      "SPP_MONGODB_DATABASE",
+      "SPP_MONGODB_URI",
+      "SPP_PUBLIC_STELLAR_RPC_URL",
+      "SPP_STELLAR_RPC_URL",
+      "SPP_STELLAR_SPONSOR_SECRET",
+      "SPP_TELEGRAM_BOT_TOKEN",
+      "SPP_TELEGRAM_BOT_USERNAME",
+      "SPP_TELEGRAM_WEBHOOK_SECRET",
+      "SPP_TREASURY_WASM_HASH",
+      "SPP_VAULT_V2_WASM_HASH",
+      "SPP_VAULT_V3_WASM_HASH",
+      "SPP_X402_MERCHANT_RECIPIENT"
+    ],
+    "vercelFrontend": [
+      "BACKEND_PROXY_TOKEN",
+      "BACKEND_URL"
+    ],
+    "githubActionsSecrets": [
+      "SPP_CCTP_1SHOT_DELEGATION_SECRET",
+      "SPP_CCTP_EVM_RELAYER_KEY",
+      "SPP_CCTP_EVM_RPC_URLS",
+      "SPP_CCTP_STELLAR_RELAYER_SECRET",
+      "SPP_EXECUTOR_SECRET",
+      "SPP_GENLAYER_PRIVATE_KEY",
+      "SPP_GENLAYER_RPC_URL",
+      "SPP_MONGODB_URI",
+      "SPP_STELLAR_RPC_URL",
+      "SPP_STELLAR_SPONSOR_SECRET",
+      "SPP_TELEGRAM_BOT_TOKEN",
+      "SPP_TELEGRAM_WEBHOOK_SECRET"
+    ],
+    "githubActionsVariables": [
+      "SPP_APP_ORIGIN",
+      "SPP_CCTP_1SHOT_ENABLED",
+      "SPP_CCTP_1SHOT_URL",
+      "SPP_CCTP_VERIFIED_DIRECTIONS",
+      "SPP_GENLAYER_CONTRACT",
+      "SPP_MONGODB_COLLECTION",
+      "SPP_MONGODB_DATABASE",
+      "SPP_PUBLIC_STELLAR_RPC_URL",
+      "SPP_TELEGRAM_BOT_USERNAME",
+      "SPP_TREASURY_WASM_HASH",
+      "SPP_VAULT_V2_WASM_HASH",
+      "SPP_VAULT_V3_WASM_HASH"
+    ]
+  },
+  "contracts": {
+    "network": "stellar:testnet",
+    "v3VaultWasm": "2e3dc722e5d11027d438b392fb77666cd769dd0623008da19da5bcac1920c109",
+    "v3VaultWasmUploadTransaction": "4ca717a71501845f3ba571b9255dd1915768d0eb7c3b7a86c8014de99b821eae",
+    "v2VaultWasm": "fb5e5dcc1fe797fbb646e75ea097e5061248196891c0f45b2b784b9611259724",
+    "passkeyVerifier": "CC7EKIHQP3TN4CARQDND6CEOY2UXLWWC2X5GHTD5NLAT7BG5GPZIOM3F",
+    "cctpForwarder": "CA66Q2WFBND6V4UEB7RD4SAXSVIWMD6RA4X3U32ELVFGXV5PJK4T4VSZ",
+    "v2OwnerKeyVault": "CCKWR7M5GZS7P2AGEO5I5CAQCFOY5RCRTPYNFI7AILU5SRKNTD3IFFAK",
+    "cctpV1Vault": "CCYB5EHNKDLW4HYCTBDPQXNA3I4XHWVYMPME6B2EI6YNYQ5DVYUFLTZI",
+    "userVaultDave": "CDD4JBJV6UQXM4L4NWHCOQ42Q2JXQMDC3UM3EFU6T7KRTTBQGUXYYXVM",
+    "genlayerReviewer": "0x51c27A76F6b2bD6D8311F18fba3D12907D8f61B2"
+  },
+  "v3VerificationVault": {
+    "vaultId": "CAAVQT4ZNQDZ5IOT5FC6L6TOIW4MS32J43OHOV7CE7XEZUUGNHB4YK57",
+    "name": "Production V3 CCTP verification",
+    "owner": "GCLZLIMRLYDM56Q7KGQYA2ZVXNMH22PKUADAXCGIB4KKFBTCHW44UV6Y",
+    "policyVersion": 1,
+    "mandate": "Authorize synthetic Stellar Testnet USDC payments up to 0.05 USDC per payment, 0.05 USDC daily, 0.10 USDC weekly, and 0.50 USDC lifetime to allowlisted Stellar and Base Sepolia destinations. Payments exist only to verify the deployed agent payment protocol and cross-chain CCTP bridge. No real-world goods or services are authorized.",
+    "limits": {
+      "perPayment": "0.05",
+      "daily": "0.05",
+      "weekly": "0.10",
+      "lifetime": "0.50"
+    },
+    "validUntil": "2027-01-15T00:00:00.000Z",
+    "stellarRecipients": [
+      "GDVIEIGDYPGXV74XRG2QCAF4NZJ6UQFNACY542PCROL4UGULOVBC6FO6"
+    ],
+    "crossChainDestinations": [
+      {
+        "chain": "base-sepolia",
+        "domain": 6,
+        "address": "0x3610a353F24A5f6c48Ba8e2B86b594711f77726b"
+      }
+    ],
+    "setup": {
+      "operationId": "9MyjWAd8-VDihwbizN_SqeIGMjATr0SqUW0w8ccCNKU",
+      "transactionHash": "d6ae8ae349fd7b48d01755423e138beee6c96b7df960a9c42d66e19c546731b3",
+      "ledger": 6304664,
+      "successful": true
+    },
+    "funding": {
+      "amount": "0.03",
+      "transactionHash": "5141ae60ed21b5e0795e87f3a6cfb149882ebca6454746fc9c5dd17d355089a2",
+      "ledger": 6304679,
+      "successful": true
+    },
+    "balanceAfterVerification": "0.019",
+    "weeklySpentAfterVerification": "0.011",
+    "dailySpentAfterVerification": "0.001"
+  },
+  "livePayments": {
+    "crossChainCctp": {
+      "requestId": "0x419b4e57e8faf7efc4d97d2f1d3e2a96ed5d84d8f15e9b5cfab5f83a9deabeef",
+      "idempotencyKey": "v3-cctp-base-20261217-01",
+      "amount": "0.01",
+      "recipient": "0x3610a353F24A5f6c48Ba8e2B86b594711f77726b",
+      "destinationChain": "base-sepolia",
+      "destinationDomain": 6,
+      "status": "settled",
+      "decision": "approved",
+      "paid": true,
+      "genlayerHash": "0x6c454dc88334a60e7ec82f3599b63ff876e33372f28ae169d7975605fd979e54",
+      "stellarSource": {
+        "transactionHash": "a94d621c6a6b93531a7c654c1044197742f78f9be47816df4938c412365d7711",
+        "ledger": 6304757,
+        "successful": true,
+        "explorerUrl": "https://stellar.expert/explorer/testnet/tx/a94d621c6a6b93531a7c654c1044197742f78f9be47816df4938c412365d7711"
+      },
+      "baseSepoliaDestination": {
+        "transactionHash": "0x2ded5fa98c3a242ea5abc856bc0d03f1d110cdbcad46bc5fe73326c726f2cbea",
+        "blockNumber": 73128064,
+        "status": "success",
+        "gasUsed": "416373",
+        "explorerUrl": "https://base-sepolia.blockscout.com/tx/0x2ded5fa98c3a242ea5abc856bc0d03f1d110cdbcad46bc5fe73326c726f2cbea"
+      },
+      "bridgeStatus": "complete",
+      "idempotencyReplay": "same request ID returned on replay; changed payload with same key returns 409 IDEMPOTENCY_CONFLICT",
+      "explorerUrl": "https://stellar-policy-pay.vercel.app/scan?request=0x419b4e57e8faf7efc4d97d2f1d3e2a96ed5d84d8f15e9b5cfab5f83a9deabeef"
+    },
+    "stellarDirect": {
+      "requestId": "0xd2dc680e2a605b9a5152c54392d744db02bae6af6e8fe70162888889b97708b6",
+      "idempotencyKey": "v3-stellar-settlement-20261218-01",
+      "idempotencyTransport": "Idempotency-Key header only (body omitted the key)",
+      "amount": "0.001",
+      "recipient": "GDVIEIGDYPGXV74XRG2QCAF4NZJ6UQFNACY542PCROL4UGULOVBC6FO6",
+      "destinationChain": "stellar-testnet",
+      "status": "settled",
+      "decision": "approved",
+      "paid": true,
+      "transactionHash": "2f2bf1f151ea4ac06f50e57b24c671fb758d749399294e9d7b1c7b0f0fbd60e9",
+      "ledger": 6306929,
+      "successful": true,
+      "explorerUrl": "https://stellar.expert/explorer/testnet/tx/2f2bf1f151ea4ac06f50e57b24c671fb758d749399294e9d7b1c7b0f0fbd60e9",
+      "idempotencyReplay": "duplicate POST with the same Idempotency-Key header returned 202 and the same request ID without creating a second payment"
+    },
+    "headerOnlyNeedsInformation": {
+      "requestId": "0x6bc8cecdc70b43c06f5ef9e8a4f5e5a1b316e7321ba26627399dcd510fe48e1e",
+      "idempotencyKey": "v3-stellar-header-20261218-01",
+      "idempotencyTransport": "Idempotency-Key header only",
+      "amount": "0.001",
+      "status": "needs_information",
+      "decision": "needs_information",
+      "paid": false,
+      "note": "First and replay POST both returned 202 with the same request ID; GenLayer requested a clearer purpose, so no funds moved."
+    }
+  },
+  "cctp": {
+    "registryVersion": 1,
+    "listedChains": 30,
+    "spendEnabledChains": [
+      "base-sepolia"
+    ],
+    "enabledDirections": [
+      "6-27",
+      "27-6"
+    ],
+    "baseSepolia": {
+      "chainId": 84532,
+      "domain": 6,
+      "usdc": "0x036CbD53842c5426634e7929541eC2318f3dCF7e",
+      "tokenMessenger": "0x8FE6B999Dc680CcFDD5Bf7EB0974218be2542DAA",
+      "messageTransmitter": "0xE737e5cEBEEBa77EFE34D4aa090756590b1CE275"
+    },
+    "stellar": {
+      "domain": 27,
+      "forwarder": "CA66Q2WFBND6V4UEB7RD4SAXSVIWMD6RA4X3U32ELVFGXV5PJK4T4VSZ",
+      "usdc": "CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA"
+    },
+    "1shot": {
+      "enabled": true,
+      "target": "0xf1ef956eff4181Ce913b664713515996858B9Ca9",
+      "feeCollector": "0xE52FdaDb83C03Ab67D2d91f331bAb6251347e34a"
+    }
+  },
+  "telegram": {
+    "botUsername": "stellarpolicypaybot",
+    "webhookUrl": "https://stellar-policy-pay-api.vercel.app/api/telegram/webhook",
+    "webhookRegistered": true,
+    "pendingUpdateCount": 0,
+    "lastErrorMessage": null,
+    "commandMenuCount": 11,
+    "commands": [
+      "start",
+      "request",
+      "status",
+      "requests",
+      "balance",
+      "vault",
+      "policy",
+      "history",
+      "stats",
+      "activity",
+      "help"
+    ],
+    "syntheticCommandDelivery": {
+      "updateId": 1797558383378,
+      "command": "/requests",
+      "webhookStatus": 200,
+      "deliveryCompleted": true,
+      "completedAt": 1797558388773
+    },
+    "linkedOwner": "GDFH6PR6Q4MK45SL4EVRX2EOCOQRKCAWHVRYFGWIITSFBN7YU4HLHWJY"
+  },
+  "wallets": {
+    "stellar": {
+      "deployer": "GDQSSQXZX6FAFUTNPQRCE2WVXQI2O443LSLHNJ2MGETFLLH6PSPH2SFT",
+      "executor": "GBUFSRKHAEYKETRK4LAPLVODSNU4IDZKABF2WBEQJZK7QP7EYYNN3UH3",
+      "sponsor": "GCUUJNWXPDP2VGFQRHLG32YNI44GEALGATLQLH7ZDHKMQGCIS7RMFSJN",
+      "cctpRelayer": "GCBQMDCEICNDEVADJC2P7HYRVY2PNP47PF5GP44KXXGWTMO2FHKVMGBX",
+      "demoOwner": "GCLZLIMRLYDM56Q7KGQYA2ZVXNMH22PKUADAXCGIB4KKFBTCHW44UV6Y",
+      "demoRecipient": "GDVIEIGDYPGXV74XRG2QCAF4NZJ6UQFNACY542PCROL4UGULOVBC6FO6",
+      "v3VerificationVault": "CAAVQT4ZNQDZ5IOT5FC6L6TOIW4MS32J43OHOV7CE7XEZUUGNHB4YK57",
+      "userVaultDave": "CDD4JBJV6UQXM4L4NWHCOQ42Q2JXQMDC3UM3EFU6T7KRTTBQGUXYYXVM"
+    },
+    "evm": {
+      "cctpBaseSepoliaRelayer": {
+        "address": "0x3610a353F24A5f6c48Ba8e2B86b594711f77726b",
+        "network": "Base Sepolia",
+        "funded": true,
+        "role": "CCTP source and destination relayer",
+        "verified": "live 0.01 USDC Stellar -> Base Sepolia CCTP payment settled"
+      }
+    },
+    "manualFundingRequiredForEnabledProduction": []
+  },
+  "externalRecipientChecks": {
+    "spotifyRecipient": {
+      "requestId": "0x970bf8f9f1ccbb5aace3ec9faea128180b1daa14cfab5f59c96d822ee0552ba5",
+      "vaultId": "CDD4JBJV6UQXM4L4NWHCOQ42Q2JXQMDC3UM3EFU6T7KRTTBQGUXYYXVM",
+      "service": "Spotify",
+      "amount": "0.1",
+      "recipient": "GDHEBL6LBVF3CNXOQQ6HA3EUGXWPVOJRDXRE2HW7VNPCW6NYNFCBTQPF",
+      "status": "failed",
+      "decision": "approved",
+      "paid": false,
+      "transactionHash": null,
+      "reason": "Stellar could not simulate this transaction. Check the current vault state and USDC trustlines.",
+      "rootCause": "Recipient has XLM but no Circle Testnet USDC trustline for issuer GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5.",
+      "payoutReceived": false
+    },
+    "xPremium": {
+      "requestExists": false,
+      "paid": false,
+      "note": "No X Premium request exists in durable state; no X Premium payout was created or attempted."
+    }
+  },
+  "verification": {
+    "health": "ready",
+    "config": "V3, CCTP bridge, x402, and Telegram bot stellarpolicypaybot enabled",
+    "chains": "30 CCTP chains listed; base-sepolia spendEnabled=true",
+    "explorer": "public request list and request detail routes returning 200; /scan, /scan?request=..., /, /workspace, /docs all 200",
+    "cors": "OPTIONS /api/v1/spend from https://stellar-policy-pay.vercel.app returns 204 and allows Idempotency-Key",
+    "agentApi": "401 without API key; authenticated balance, preflight, spend, replay, status, explorer all verified live",
+    "backendTests": {
+      "files": 35,
+      "tests": 212,
+      "passed": 212,
+      "skipped": 1,
+      "coverageStatements": "81.07%",
+      "coverageLines": "85.53%",
+      "result": "passing"
+    },
+    "frontendTests": {
+      "files": 9,
+      "tests": 57,
+      "passed": 57,
+      "result": "passing"
+    },
+    "e2e": {
+      "tests": 16,
+      "passed": 16,
+      "result": "passing"
+    },
+    "mcp": {
+      "tools": 16,
+      "resources": 8,
+      "resourceTemplates": 1,
+      "prompts": 4,
+      "verification": "passing"
+    },
+    "clientBundleLeakCheck": "production JS chunks scanned; no SPP_/MongoDB/private-key/Telegram/agent-key values found",
+    "vercelBuildLogs": "both production builds completed without errors"
+  },
+  "manualLimitations": [
+    "CCTP routes other than Base Sepolia <-> Stellar Testnet remain disabled until each is configured and verified live.",
+    "The Spotify recipient still needs a Circle Testnet USDC trustline before a Stellar USDC payout can settle; the failed request was not paid.",
+    "No X Premium request exists in durable state and none was paid.",
+    "The moderate transitive uuid@9.0.1 advisory reported by Dependabot is not force-overridden because @metamask/utils pins uuid ^9.0.1; high-severity audit passes.",
+    "Vercel projects are not Git-linked for automatic push deploys; production was deployed from pushed GitHub commits via the Vercel REST API."
+  ]
+}
