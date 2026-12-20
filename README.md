@@ -2,11 +2,11 @@
 
 Agents can already buy API access with stablecoins on Stellar. This backend lets you put a spending policy between an agent’s request and the Stellar signature that can move USDC. It runs the owner and agent APIs, the GenLayer review and Stellar settlement worker, and the stdio MCP server. The hosted API settles Circle USDC on Stellar Testnet. [Stellar x402 announcement](https://stellar.org/blog/foundation-news/x402-on-stellar) · [Why agent spending needs a policy](https://stellar-policy-pay.vercel.app/docs#why-policy)
 
-[Developer docs](https://stellar-policy-pay.vercel.app/docs) · [Wallet workspace](https://stellar-policy-pay.vercel.app/workspace) · [API health](https://stellar-policy-pay-api.vercel.app/healthz) · [Contracts](https://github.com/Stellar-Policy-Pay/contracts) · [Frontend](https://github.com/Stellar-Policy-Pay/frontend)
+[Developer docs](https://stellar-policy-pay.vercel.app/docs) · [Request explorer](https://stellar-policy-pay.vercel.app/scan) · [Wallet workspace](https://stellar-policy-pay.vercel.app/workspace) · [API health](https://stellar-policy-pay-api.vercel.app/healthz) · [Submission dossier](SUBMISSION.md) · [Contracts](https://github.com/Stellar-Policy-Pay/contracts) · [Frontend](https://github.com/Stellar-Policy-Pay/frontend)
 
 ## Changes made for Stellar Hacks: Full Orbit
 
-The backend adds passkey owner sessions, fee sponsorship through a dedicated Stellar Testnet account, Circle CCTP transfer reconciliation, Telegram pairing, and x402 merchant authorizations. The public Testnet links above describe the existing deployment. The new flow has local fixture coverage.
+The backend adds passkey owner sessions, fee sponsorship through a dedicated Stellar Testnet account, Circle CCTP transfer reconciliation, Telegram pairing and request commands, x402 merchant authorizations, a public explorer API, an MCP server, and an agent skill. The production deployment at [stellar-policy-pay.vercel.app](https://stellar-policy-pay.vercel.app) and [stellar-policy-pay-api.vercel.app](https://stellar-policy-pay-api.vercel.app/healthz) runs this build; Base Sepolia ↔ Stellar Testnet CCTP transfers, Telegram, passkey sponsorship, and the explorer are live-verified. See [SUBMISSION.md](SUBMISSION.md) for the complete dossier, transaction receipts, screenshots, and honest limitations.
 
 | Interface | Behavior |
 | --- | --- |
@@ -249,10 +249,11 @@ npm run test:coverage
 npm run build
 ```
 
-## Changes since the previous commit
+## Full Orbit delivery notes
 
-- **Documentation update.** Added the component and payment-state diagrams, runnable REST and MCP integration, local and hosted setup, and a receipt verification guide. [Diff since `bfe789e`](https://github.com/Stellar-Policy-Pay/backend/compare/bfe789e...main)
-- **Previous backend commit.** Published the hosted settlement, rejection, and evidence-request records. [`bfe789e`](https://github.com/Stellar-Policy-Pay/backend/commit/bfe789e)
-- **Hosted API release.** Moved hosted reconciliation to Vercel Queues with MongoDB state, retry handling, and a daily recovery trigger. [`e7c4fed`](https://github.com/Stellar-Policy-Pay/backend/commit/e7c4fed)
+- **Submission dossier.** Complete live evidence, transaction links, screenshots, feature mapping, limitations, and run instructions are in [SUBMISSION.md](SUBMISSION.md).
+- **Cross-chain agent payouts, explorer, and Telegram.** Added CCTP destination policy, one EVM address across CCTP EVM chains, 1Shot relayer execution, public explorer APIs, V3 policy support, and Telegram request commands. [`d5b8224`](https://github.com/Stellar-Policy-Pay/backend/commit/d5b8224)
+- **Idempotency and V3 gating.** Accepted `Idempotency-Key` headers on agent spend endpoints, gated cross-chain destinations to V3 vaults, and reconciled legacy vault policy versions. [`238a38c`](https://github.com/Stellar-Policy-Pay/backend/commit/238a38c) · [`cdef001`](https://github.com/Stellar-Policy-Pay/backend/commit/cdef001)
+- **Live production evidence.** Recorded the Base Sepolia CCTP Spotify payout, direct Stellar payout, failed no-trustline request, rejected Spotify attempt, and needs-information X Premium request. [`d3b2d6e`](https://github.com/Stellar-Policy-Pay/backend/commit/d3b2d6e)
 
 The payment worker and MCP client adapt code from AgentPay. [MIT license and attribution](LICENSE)
